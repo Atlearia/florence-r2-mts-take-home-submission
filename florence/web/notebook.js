@@ -1,11 +1,5 @@
-import {
-  asksForSource,
-  canSupplyDate,
-  choiceReply,
-  dateReply,
-  plan,
-  toolsFor,
-} from './assistant.js';
+import { dateReply, toolsFor } from './assistant.js';
+import { createConversation } from './conversation.js';
 
 // One notebook per authorized selection. The Ledger's array positions stay
 // local. Evidence, history and corrections always use the server revision ID.
@@ -16,23 +10,7 @@ const pins = {
   handoff: 'Next shift',
 };
 const kinds = { all: 'All records', routine: 'Routine', health: 'Health' };
-const highlights = {
-  ...pins,
-  conflict: 'Compare reports',
-  change: 'Possible change',
-  followup: 'Check follow-up',
-  support: 'Possible support',
-  suggested: 'AI suggestion',
-};
 const priorityQuestion = 'What needs my attention?';
-const labels = {
-  answer: 'From the record',
-  review: 'Needs review',
-  conflict: 'Unresolved',
-  abstain: 'Related notes',
-  deny: 'Unavailable',
-  clarify: 'One detail needed',
-};
 const date = (s) => new Date(s).toLocaleString();
 const message = '<p role="status" id="connection-message"></p>';
 const dictation = '<div id="dictation"></div>' + message;
@@ -88,17 +66,18 @@ export function createNotebook({ api, member, session, notice, voice, label, ope
   const owner = state;
   const current = () => state === owner;
   const tools = toolsFor(session, member);
-  const shortcuts = ['documents', 'notes', 'calendar', 'mail', 'note', 'handoff'];
-  let previous = null,
-    pendingDate,
-    lastLookup,
-    choices = [],
-    suggestion = '';
+  const conversation = createConversation({
+    api,
+    member,
+    session,
+    current,
+    label,
+    openTool,
+    voice,
+    filters: () => ({ kind: filter, cutoff }),
+  });
   const categories = Object.fromEntries(member.kinds.map((k) => [k, kinds[k]]));
-  let inlineCue;
   let form = {},
-    answer,
-    passages = [],
     query = '',
     filter = 'all',
     cutoff = '',
@@ -244,395 +223,125 @@ export function createNotebook({ api, member, session, notice, voice, label, ope
       loadNotes(session.notes);
       const key = keyFor(n.id);
       logChange(n.replaces ? 'Note changed' : 'Note added', date(n.recorded));
-      answer = null;
-      passages = [];
+      conversation.clear();
+      query = '';
 
       syncPickup();
       clearReview();
       go(a.time ? 'updated' : key, true);
       $('#announce').textContent = 'Saved.';
+      return true;
     } catch (e) {
-      if (current())
+      if (current()) {
+        const button = page === 'compare' && $('[data-do=confirm]');
+        if (button && e.status !== 409) button.textContent = 'Check save';
         notice(
           e.status === 409
             ? 'Review expired or record changed. Reopen and review again.'
-            : 'Save unconfirmed. Retry this confirmation to check the same note.',
+            : 'Save unconfirmed. Check save to verify the same note.',
         );
+      }
     } finally {
       busy = false;
     }
   }
   function askScreen() {
     return wrap(
-      title('Ask Florence') +
-        '<div class="fields"><textarea aria-label="Question" autocomplete="off" id="ask-text" maxlength="800" rows="3" placeholder="Ask about a note or tell me what you need…">' +
-        esc(query) +
-        '</textarea></div>' +
-        dictation +
-        '<p id="ask-response" role="status"></p><div id="ask-options"></div>' +
-        '<div id="ask-start">' +
-        link('ask-priorities', priorityQuestion, 'Search') +
-        quickTools(['documents', 'calendar', 'mail', 'note']) +
+      '<div class="chat-heading">' +
+        title('Ask Florence') +
+        link('chat-reset', 'New chat', 'Plus') +
         '</div>' +
-        details(
-          'Search options',
-          '<div class="fields">' +
-            dropdown('Look in', 'kind', { all: kinds.all, ...categories }, filter) +
-            '<label>As recorded through<input id="cutoff" type="datetime-local" value="' +
-            esc(cutoff) +
-            '"></label></div>',
-        ),
-      action('ask-send', 'Ask Florence', 'Search'),
+        '<div id="ask-start"><p>What’s on your mind?</p>' +
+        link('ask-priorities', priorityQuestion, 'Search') +
+        conversation.choices(['documents', 'calendar', 'mail', 'note']) +
+        '</div>' +
+        '<div id="ask-log" role="region" aria-label="Conversation" hidden><div id="ask-history"></div>' +
+        '<section id="ask-current"><div id="ask-user"></div><div id="ask-response"></div><div id="ask-options"></div></section></div>' +
+        '<p id="ask-pending" class="talk-question" hidden></p>' +
+        message,
+      details(
+        'Search options',
+        '<div class="fields">' +
+          dropdown('Look in', 'kind', { all: kinds.all, ...categories }, filter) +
+          '<label>As recorded through<input id="cutoff" type="datetime-local" value="' +
+          esc(cutoff) +
+          '"></label></div>',
+      ) +
+        '<div class="chat-composer"><div class="ask-talk"></div>' +
+        '<textarea aria-label="Question" autocomplete="off" id="ask-text" maxlength="800" rows="1" placeholder="Message Florence…">' +
+        esc(query) +
+        '</textarea>' +
+        ib('ask-send', 'ArrowUp', 'Send message') +
+        '</div>',
+      false,
+      'chat-scroll',
     );
   }
-  function quickTools(names) {
-    return (
-      '<div class="ask-tools">' +
-      names
-        .filter((t) => Object.hasOwn(tools, t))
-        .map((t) => link('assistant-' + t, tools[t][0], tools[t][1]))
-        .join('') +
-      '</div>'
-    );
-  }
-  function inlineResponse(text = '', cue, options = '') {
-    inlineCue = cue;
-    $('#ask-response').textContent = text;
-    $('#ask-options').innerHTML = options;
-    $('#ask-start').hidden = !!options;
-    if (text) $('#ask-response').scrollIntoView({ block: 'nearest' });
-  }
-  function choosePerson(step) {
-    // The app can suggest a person but a user must activate a labelled button.
-    const tool = ['documents', 'notes', 'calendar', 'mail', 'handoff', 'reminders'].includes(
-      step.tool,
-    )
-      ? step.tool
-      : 'ask';
-    const people = session.children.filter((p) => p.id !== session.selfId || step.person === p.id);
-    if (step.person)
-      people.sort((a, b) => Number(b.id === step.person) - Number(a.id === step.person));
-    choices = people.map((person) => ({ person: person.id, tool, request: step.request || query }));
-    const prompt =
-      tool === 'documents'
-        ? 'Whose documents would you like to see?'
-        : tool === 'ask'
-          ? 'Who would you like to ask about?'
-          : 'Whose ' + (tools[tool]?.[0].toLowerCase() || 'record') + ' should I open?';
-    const instruction = step.person
-      ? 'Choose a profile to continue. I put the matching name first.'
-      : prompt;
-    inlineResponse(
-      people.length ? instruction : 'Choose an available tool for this profile.',
-      'screen',
-      people.length
-        ? '<div class="ask-people">' +
-            people.map((p, i) => row('assistant-person-' + i, 'User', label(p))).join('') +
-            '</div>'
-        : quickTools(shortcuts),
-    );
-  }
-  function followUp() {
-    return link('assistant-follow', 'Ask a follow-up', 'MessageCircle');
-  }
-  function followFromAnswer() {
-    // Return to this selection's composer without accumulating stale answers
-    // in the back stack. Only the last question is used to resolve references.
-    handle('back');
-    query = '';
-    $('#ask-text').value = '';
-    $('#ask-text').focus();
-    inlineResponse(
-      'Ask another question or say “show the source” to revisit the last result.',
-      'screen',
-    );
+  function resetChat(keepDraft = false, keepTurn = false) {
+    // A filter change invalidates prior evidence. If Florence made the
+    // change, let this turn report the new filter with an empty history.
+    if (!keepTurn) asking?.abort();
+    conversation.clear(keepTurn);
+    if (!keepDraft) query = '';
+    if (page === 'ask-record') {
+      if (!keepDraft) $('#ask-text').value = '';
+      conversation.draw();
+      notice('');
+    }
   }
   async function ask(text, signal, lookupOnly = false) {
-    if (!text?.trim() || text.length > 800) {
-      notice('Enter a question up to 800 characters.');
-      return;
-    }
-    text = text.trim();
-    const revisit = asksForSource(text) ? lastLookup : null;
-    const reply = choiceReply(text, choices, session.children);
-    const dated = dateReply(pendingDate, text);
-    if (revisit) text = revisit.question;
-    lastLookup = null;
-    if (dated) text = dated;
-    pendingDate = null;
-    choices = [];
-    suggestion = '';
-    if (page !== 'ask-record') {
-      if (page === 'answer-record') handle('back');
-      if (page !== 'ask-record') {
-        query = text;
-        filter = 'all';
-        cutoff = '';
-        go('ask-record');
-      }
-    }
+    if (!text?.trim() || text.length > 800) return notice('What would you like to ask?');
+    if (page !== 'ask-record') go('ask-record');
     asking?.abort();
     const turn = (asking = new AbortController());
+    // A model-directed navigation can finish its answer in the persistent
+    // dock. A later render still invalidates it via conversation's view token.
+    turn.followNavigation = session.features.ai && !lookupOnly;
     const cancel = () => turn.abort();
     signal?.addEventListener('abort', cancel, { once: true });
-    const screen = generation;
+    const view = generation;
     const valid = () =>
-      current() &&
-      screen === generation &&
-      asking === turn &&
-      !turn.signal.aborted &&
-      !document.hidden;
-    query = text;
-    $('#ask-text').value = text;
-    inlineResponse();
-    notice('Working on it…');
+      current() && view === generation && !turn.signal.aborted && !document.hidden;
+    const input = $('#ask-text');
+    const sent = input.value;
+    const typed = sent.trim() === text.trim();
+    if (typed) {
+      input.value = '';
+      query = '';
+    }
+    $('#ask-pending').textContent = text.trim();
+    $('#ask-pending').hidden = false;
+    $('#ask-current').setAttribute('aria-busy', 'true');
+    $('#ask-options').inert = true;
+    notice('One moment…');
+    $('#connection-message')?.scrollIntoView({ block: 'nearest' });
     try {
-      if (asksAboutAccess(text)) {
-        await api('/api/check', {}, turn.signal);
-        if (!valid()) return;
-        const permitted = ['routine', 'health']
-          .filter((kind) => member.kinds.includes(kind))
-          .join(' and ');
-        notice('');
-        inlineResponse('I can search ' + permitted + ' notes for this profile.', 'screen');
-        return 'Opened Ask Florence';
-      }
-      const step = reply
-        ? { ...reply, pick: true }
-        : lookupOnly || dated || revisit
-          ? { tool: 'ask' }
-          : await plan(text, session, tools, previous, api, turn.signal);
-      if (!valid()) return;
-      const tool = step.tool;
-      const filteredList = (filter !== 'all' || cutoff) && ['notes', 'handoff'].includes(tool);
-      if (step.pick || (!filteredList && !['ask', 'priorities'].includes(tool))) {
-        await api('/api/check', {}, turn.signal);
-        if (!valid()) return;
-        notice('');
-        if (step.pick || tool === 'children') choosePerson(step);
-        else if (tool === 'hello' || tool === 'help')
-          inlineResponse(
-            (tool === 'hello' ? 'Hi! ' : '') +
-              'I can find a note, check what needs attention or open a tool for you. What would you like to do?',
-            'screen',
-            quickTools(['priorities', ...shortcuts]),
-          );
-        else if (tool === 'blocked')
-          inlineResponse(
-            'I haven’t made any changes. You can choose a tool below and review any changes before confirming.',
-            'screen',
-            quickTools(shortcuts),
-          );
-        else if (tool === 'today' && step.ai && session.selfId && member.id !== session.selfId)
-          inlineResponse('Return to your own profile?', 'screen', quickTools(['today']));
-        else if (step.literal && Object.hasOwn(tools, tool)) {
-          const feedback = ledgerControl.dispatch({ type: tool, value: step.literal });
-          if (valid()) inlineResponse(feedback || 'Check the request and try again.', 'screen');
-          return feedback;
-        } else if (Object.hasOwn(tools, tool)) {
-          previous = tool;
-          await openTool(tool, member.id, step.search);
-          return 'Opened ' + tools[tool][0];
-        } else
-          inlineResponse(
-            tool === 'clarify'
-              ? 'Which would you like to do first?'
-              : 'That tool isn’t available for this profile.',
-            'screen',
-            quickTools(shortcuts),
-          );
-        return 'Opened Ask Florence';
-      }
-      previous = tool;
-      notice(tool === 'priorities' ? 'Checking priorities…' : 'Checking notes…');
-      const question =
-        tool === 'priorities'
-          ? priorityQuestion
-          : filteredList
-            ? tool === 'notes'
-              ? 'List all notes'
-              : 'List handoff notes'
-            : text;
-      const result = await api(
-        '/api/ask',
-        {
-          question,
-          kind: filter,
-          ai: session.features.ai,
-          as_of: cutoff ? new Date(cutoff).toISOString() : null,
-        },
-        turn.signal,
-      );
-      if (!valid()) return;
-      result.plannerUnavailable = step.ai === 'unavailable';
-      // Numeric-looking object keys can be reordered by JavaScript. Keep the
-      // server's source order when displaying a ranked briefing.
-      const ordered = result.briefing
-        ? result.sources.map(({ id }) => [id, result.evidence[id]])
-        : Object.entries(result.evidence || {});
-      const hits = [
-        ...ordered.flatMap(([id, quote]) => [
-          { id, quote },
-          ...(result.briefing?.more?.[id] || []).map((q) => ({ id, quote: q, continuation: true })),
-        ]),
-        ...(result.related || []).map((r) => ({ ...r, related: true })),
-      ];
-      if (result.decision === 'answer' && !Object.keys(result.evidence || {}).length) throw Error();
-      passages = hits.map((p) => {
-        const n = result.sources.find((s) => s.id === p.id && s.child === member.id);
-        if (!n || !p.quote || !n.text.includes(p.quote)) throw Error();
-        return { ...p, n };
-      });
-      if (!state.questions.includes(query)) state.questions.push(query);
-      if (result.decision === 'abstain' && !hits.length && !result.briefing) {
-        notice('');
-        const outage =
-          result.ai === 'unavailable'
-            ? 'AI search was unavailable. '
-            : result.plannerUnavailable
-              ? 'AI routing was unavailable. I checked the notes. '
-              : '';
-        let options = '';
-        if (result.prompt === 'date' && canSupplyDate(text)) {
-          pendingDate = text;
-          options =
-            '<div class="fields"><label>Event date<input id="ask-day" type="date"></label></div>' +
-            link('assistant-day', 'Check this date', 'CalendarDays');
-        } else if (!result.prompt) {
-          suggestion =
-            step.search && step.search.toLowerCase() !== text.toLowerCase() ? step.search : '';
-          options =
-            (suggestion
-              ? link('assistant-search', 'Search notes for “' + suggestion + '”', 'Search')
-              : '') + quickTools(['notes', 'documents', 'calendar']);
-        }
-        inlineResponse(
-          outage + result.text,
-          result.prompt || (outage ? 'screen' : 'abstain'),
-          options,
-        );
-        return 'Opened Ask Florence';
-      }
-      const ids = hits.map((hit) => hit.id).sort();
-      result.changed =
-        !!revisit &&
-        (ids.length !== revisit.ids.length || ids.some((id, i) => id !== revisit.ids[i]));
-      lastLookup = hits.length ? { question, ids } : null;
-      answer = result;
-      go('answer-record');
-      if (revisit && !result.changed && hits.length === 1 && result.decision === 'answer') {
-        handleKey('passage-0');
-        return 'Source opened.';
-      }
-      return 'Answer ready. Check the record.';
-    } catch (e) {
-      if (valid())
+      const host = turn.followNavigation ? $('.fc-turn') : null;
+      const result = await conversation.talk(text.trim(), turn.signal, host, lookupOnly, null, false);
+      if (valid()) notice('');
+      return result;
+    } catch (error) {
+      if (valid()) {
+        if (typed && !input.value) input.value = query = sent;
         notice(
-          e.status === 429
-            ? 'Please wait a moment, then try again.'
-            : 'I couldn’t finish the lookup. Please try again.',
+          error.status === 429
+            ? 'Give me a moment, then try again.'
+            : 'I lost the connection. Could you try that again?',
         );
+      }
     } finally {
       signal?.removeEventListener('abort', cancel);
       if (asking === turn) {
         asking = null;
-        if (signal?.aborted && current() && page === 'ask-record')
-          notice('Interrupted. Ask again.');
+        if (current() && view === generation) {
+          $('#ask-pending').hidden = true;
+          $('#ask-pending').textContent = '';
+          $('#ask-options').inert = false;
+          $('#ask-current')?.removeAttribute('aria-busy');
+          if (turn.signal.aborted) notice('');
+        }
       }
     }
-  }
-  function briefingScreen() {
-    const brief = answer.briefing;
-    const status = {
-      partial: 'AI checked only part of the record.',
-      unavailable: 'AI unavailable. Local checks only.',
-      off: 'Local checks only.',
-      assisted: 'AI helped select passages.',
-    }[answer.ai];
-    const scope =
-      (brief.kind === 'all' ? 'Available notes' : kinds[brief.kind]) +
-      ' · ' +
-      brief.checked +
-      ' checked · ' +
-      (answer.as_of ? 'History through ' : '') +
-      date(brief.at);
-    return wrap(
-      title(answer.decision === 'conflict' ? 'Unresolved' : 'Highlights') +
-        (answer.changed ? '<p>The matches changed. Review the current sources.</p>' : '') +
-        '<small>' +
-        esc(scope) +
-        '</small>' +
-        '<p>' +
-        esc(
-          answer.decision === 'answer' && !brief.incomplete
-            ? 'Highlights may miss details. Check the sources.'
-            : answer.text,
-        ) +
-        '</p>' +
-        (answer.ai === 'assisted' ? '' : '<small>' + esc(status) + '</small>') +
-        passages
-          .map(({ n, quote, continuation }, i) => {
-            const reason = brief.reasons[n.id];
-            const selected =
-              !continuation && brief.selected.includes(n.id) && reason !== 'suggested';
-            return card(
-              '<b>' +
-                (continuation ? 'Same note' : esc(highlights[reason])) +
-                '</b>' +
-                (selected ? ' <small>· AI pick</small>' : '') +
-                phrase(quote) +
-                '<div><small>' +
-                esc(author(n, session)) +
-                '<br>' +
-                esc(date(n.occurred)) +
-                '</small>' +
-                link('passage-' + i, 'Source ' + (i + 1), 'FileText') +
-                '</div>',
-              'brief-passage',
-            );
-          })
-          .join('') +
-        details('About this search', phrase(query) + '<p>' + esc(status) + '</p>') +
-        followUp(),
-      action('back', 'Edit question', 'PenLine'),
-    );
-  }
-  function resultScreen() {
-    if (answer.briefing) return briefingScreen();
-    return wrap(
-      title(labels[answer.decision] || 'Review') +
-        (answer.changed ? '<p>The matches changed. Review the current sources.</p>' : '') +
-        phrase(query) +
-        (answer.as_of ? line('History through', date(answer.as_of)) : '') +
-        (answer.decision === 'answer'
-          ? ''
-          : answer.decision === 'abstain' && answer.related?.length
-            ? '<p>These notes may be related. I couldn’t confirm the answer from them.</p>'
-            : phrase(answer.text)) +
-        passages
-          .map(({ n, quote, related }, i) =>
-            card(
-              (related ? '<b>Related only</b>' : '') +
-                phrase(quote) +
-                line(author(n, session), date(n.occurred)) +
-                link('passage-' + i, 'Source', 'FileText'),
-            ),
-          )
-          .join('') +
-        (answer.plannerUnavailable
-          ? '<small>AI routing was unavailable. I checked the notes.</small>'
-          : '') +
-        (answer.ai === 'assisted'
-          ? '<small>AI helped find passages.</small>'
-          : answer.ai === 'unavailable'
-            ? '<small>AI unavailable. Record search only.</small>'
-            : '') +
-        (voice && answer.readable
-          ? link('play-answer', 'Listen to this excerpt', 'Volume2') + message
-          : '') +
-        followUp(),
-      action('back', 'Edit question', 'PenLine'),
-    );
   }
   function noteHeading(name) {
     return (
@@ -646,7 +355,6 @@ export function createNotebook({ api, member, session, notice, voice, label, ope
   }
   function screen() {
     if (page === 'ask-record') return askScreen();
-    if (page === 'answer-record' && answer) return resultScreen();
     if (page === 'handoff-notes')
       return wrap(
         noteHeading('Handoff') +
@@ -686,7 +394,6 @@ export function createNotebook({ api, member, session, notice, voice, label, ope
       return wrap(
         noteHeading('Notes') +
           '<div class="note-tools">' +
-          link('ask-record', 'Ask Florence', 'MessageCircle') +
           link('handoff-notes', 'Handoff', 'HandHeart') +
           '</div>' +
           (state.notes
@@ -697,11 +404,11 @@ export function createNotebook({ api, member, session, notice, voice, label, ope
       );
   }
   const source = () => (page === 'record-source' ? item.n : currentNote(page));
-  async function loadHistory(revision) {
+  async function loadHistory(revision, signal) {
     const screen = generation;
     try {
-      const data = await api('/api/history', { id: revision || source().id });
-      if (!current() || generation !== screen) return;
+      const data = await api('/api/history', { id: revision || source().id }, signal);
+      if (signal?.aborted || !current() || generation !== screen) return;
       if (data.notes.some((n) => n.child !== member.id)) throw Error();
       if (revision) {
         const n = data.notes.find((n) => n.id === revision);
@@ -712,24 +419,24 @@ export function createNotebook({ api, member, session, notice, voice, label, ope
         history = data.notes;
         go('note-history');
       }
+      return revision ? 'Opened the requested revision.' : 'Opened revision history.';
     } catch {
-      if (current() && generation === screen) notice('Unable to load history. Try again.');
+      if (!signal?.aborted && current() && generation === screen) notice('Unable to load history. Try again.');
+      return 'Unable to load revision history.';
     }
   }
-  const cue = () => {
-    if (page === 'ask-record') return inlineCue || 'topic';
-    return page === 'answer-record' ? answer.prompt || answer.decision : 'screen';
-  };
+  const cue = () => conversation.latest()?.cue || 'topic';
   function play() {
-    if (!voice || page !== 'answer-record') return;
-    if (answer.readable) void voice.readback(answer.answer_id);
+    if (!voice || page !== 'ask-record') return;
+    const answer = conversation.latest()?.record;
+    if (answer?.readable) void voice.readback(answer.answer_id);
     else void voice.announce(cue());
   }
-  async function refresh() {
+  async function refresh(signal) {
     const view = generation;
     try {
-      const data = await api('/api/refresh');
-      if (!current() || generation !== view) return;
+      const data = await api('/api/refresh', {}, signal);
+      if (signal?.aborted || !current() || generation !== view) return;
       if (
         data.child !== member.id ||
         data.generation !== session.generation ||
@@ -738,91 +445,98 @@ export function createNotebook({ api, member, session, notice, voice, label, ope
         throw Error('Wrong selection');
       Object.assign(session, data);
       loadNotes(session.notes);
-      answer = null;
-      lastLookup = pendingDate = null;
-      passages = [];
+      resetChat(false, !!signal);
       history = [];
       item = null;
       syncPickup();
       // A refresh can reorder notes. Drop history that refers to old list positions.
       go(page, true);
       notice('Record refreshed.');
+      return 'Record refreshed.';
     } catch {
-      if (current() && view === generation) notice('Could not refresh. Try again.');
+      if (!signal?.aborted && current() && view === generation) notice('Could not refresh. Try again.');
+      return 'Could not refresh the record.';
     }
   }
-  function handleKey(key) {
+  function handleKey(key, signal) {
     if (busy && page === 'compare') return true;
     if (key.startsWith('linked-note-')) {
       const revision = revisions[Number(key.slice(12))];
-      if (revision) void loadHistory(revision);
-      return true;
+      return revision ? loadHistory(revision, signal) : 'This revision is unavailable.';
     }
     if (key === 'reload-record') {
-      void refresh();
+      return refresh(signal);
+    }
+    if (key === 'chat-reset') {
+      ledgerControl.stop();
+      resetChat();
+      $('#ask-text')?.focus();
       return true;
     }
-    if (key === 'assistant-follow' && page === 'answer-record') {
-      followFromAnswer();
-      return true;
-    }
-    if (key.startsWith('assistant-') && page === 'ask-record') {
-      const tool = key.slice('assistant-'.length);
+    if (
+      (key.startsWith('assistant-') || key.startsWith('talk-person-')) &&
+      (page === 'ask-record' || ledgerControl.listening() || $('.fc-turn:not(:empty)'))
+    ) {
+      const tool = key.replace(/^(assistant|talk)-/, '');
+      const suggestion = conversation.latest()?.suggest;
       if (tool === 'search' && suggestion) void ask(suggestion, null, true);
       else if (tool === 'day') {
         const day = $('#ask-day')?.value;
-        if (day && dateReply(pendingDate, day)) void ask(day);
+        if (day && dateReply(conversation.pendingDate(), day)) void ask(day);
         else notice('Choose a date or enter it in your question.');
-      } else if (/^person-\d+$/.test(tool)) {
-        const choice = choices[Number(tool.slice(7))];
-        if (choice) {
-          choices = [];
-          if (
-            choice.person === member.id &&
-            (filter !== 'all' || cutoff) &&
-            ['notes', 'handoff'].includes(choice.tool)
-          )
-            void ask(choice.tool === 'notes' ? 'List all notes' : 'List handoff notes', null, true);
-          else if (choice.person === member.id && choice.tool === 'ask')
-            void ask(choice.request, null, true);
-          else void openTool(choice.tool, choice.person);
-        }
-      } else if (Object.hasOwn(tools, tool)) {
-        if (tool === 'priorities') void ask(priorityQuestion);
-        else if ((filter !== 'all' || cutoff) && ['notes', 'handoff'].includes(tool))
-          void ask(tool === 'notes' ? 'List all notes' : 'List handoff notes', null, true);
-        else void openTool(tool);
-      }
+      } else if (tool === 'priorities' && page === 'ask-record') void ask(priorityQuestion);
+      else if (
+        page === 'ask-record' &&
+        (filter !== 'all' || cutoff) &&
+        ['notes', 'handoff'].includes(tool)
+      )
+        void ask(tool === 'notes' ? 'List all notes' : 'List handoff notes', null, true);
+      else if (!conversation.latest() && Object.hasOwn(tools, tool)) void openTool(tool);
+      else
+        void conversation.choose(tool).catch(() => {
+          if (current()) notice('Please try again.');
+        });
       return true;
     }
     if (key === 'edit-note' && page === 'record-source') {
       const key = keyFor(item.n.id);
       if (key === 'note--1') notice('Open the current revision to edit this note.');
       else startDraft(item.n.text, key);
-    } else if (key === 'note-history') void loadHistory();
+    } else if (key === 'note-history') return loadHistory(null, signal);
     else if (key === 'ask-send') void ask($('#ask-text').value);
     else if (key === 'ask-priorities') void ask(priorityQuestion);
     else if (/^question-\d+$/.test(key)) void ask(state.questions[Number(key.slice(9))]);
     else if (key.startsWith('passage-')) {
-      item = passages[Number(key.slice(8))];
-      go('record-source');
+      const entry = conversation.latest(),
+        view = generation;
+      return conversation
+        .check(signal)
+        .then(() => {
+          if (
+            signal?.aborted || !current() ||
+            document.hidden ||
+            view !== generation ||
+            entry !== conversation.latest()
+          )
+            return;
+          item = entry?.hits?.[Number(key.slice(8))];
+          if (!item) return 'The source is no longer available.';
+          go('record-source');
+          return 'Opened the verified source.';
+        })
+        .catch(() => {
+          if (!signal?.aborted && current() && view === generation)
+            notice('I couldn’t reopen that source. Please try again.');
+          return 'The source could not be verified.';
+        });
     } else if (key === 'play-answer') play();
     else if (key === 'ask-record') {
-      pendingDate = lastLookup = previous = null;
-      query = '';
-      cutoff = '';
-      filter = 'all';
       go(key);
     } else return false;
     return true;
   }
   function mount() {
-    if (page !== 'ask-record') {
-      asking?.abort();
-      choices = [];
-      pendingDate = null;
-      if (!['answer-record', 'record-source'].includes(page)) lastLookup = null;
-    }
+    if (page !== 'ask-record' && !asking?.followNavigation) asking?.abort();
     if (page === 'editor' && $('#entry-kind')) {
       for (const [id, key] of [
         ['entry-kind', 'kind'],
@@ -834,16 +548,10 @@ export function createNotebook({ api, member, session, notice, voice, label, ope
         };
     }
     if (page === 'ask-record') {
-      inlineCue = null;
-      const clearResponse = () => {
-        asking?.abort();
-        suggestion = '';
-        inlineResponse();
-        notice('');
-      };
+      void conversation.resume();
       $('#ask-text').oninput = (e) => {
         query = e.target.value;
-        clearResponse();
+        if (!asking) notice('');
       };
       $('#ask-text').onkeydown = (e) => {
         if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !e.repeat) {
@@ -852,21 +560,17 @@ export function createNotebook({ api, member, session, notice, voice, label, ope
         }
       };
       $('#kind').onchange = (e) => {
-        choices = [];
-        pendingDate = lastLookup = null;
         filter = e.target.value;
-        clearResponse();
+        resetChat(true, !e.isTrusted);
       };
       $('#cutoff').onchange = (e) => {
-        choices = [];
-        pendingDate = lastLookup = null;
         cutoff = e.target.value;
-        clearResponse();
+        resetChat(true, !e.isTrusted);
       };
     }
   }
   function snapshot(view) {
-    if (page === 'answer-record') view.focus.item = 'answer';
+    if (page === 'ask-record' && conversation.latest()?.hits?.length) view.focus.item = 'answer';
     if (page === 'record-source' || (!session.features.ledger && /^note-\d+$/.test(page)))
       view.focus.item = 'source';
     if (page === 'editor' || page === 'compare') view.focus.draft = 'record';
@@ -879,8 +583,8 @@ export function createNotebook({ api, member, session, notice, voice, label, ope
       play();
       return;
     }
-    if (type === 'source' && page === 'answer-record') {
-      if (passages.length !== 1) return 'Choose the source on screen.';
+    if (type === 'source' && page === 'ask-record') {
+      if (conversation.latest()?.hits?.length !== 1) return 'Choose a source on screen.';
       handleKey('passage-0');
       return 'Source opened.';
     }
@@ -922,6 +626,8 @@ export function createNotebook({ api, member, session, notice, voice, label, ope
     editor,
     review,
     snapshot,
+    conversation,
+    cancelLookup: () => asking?.abort(),
     run,
     cue,
   };

@@ -1,23 +1,20 @@
-// Deterministic examples, scoped to the demo's March 2026 clock. A suggestion is never a send.
+// Use the same local day for spoken drafts, suggested follow-ups and Calendar.
 function parseWhen(text) {
   const relative = /\b(today|tomorrow|wednesday|thursday|friday|saturday|sunday|monday|tuesday)\b/i.exec(
     text,
   );
   const day = /\bmar(?:ch)? (\d{1,2})(?:st|nd|rd|th)?\b/i.exec(text);
   const times = /\b(1[0-2]|[1-9])(?::([0-5]\d))?\s*(am|pm)\b/i.exec(text);
-  const dates = {
-    today: 10,
-    tomorrow: 11,
-    wednesday: 11,
-    thursday: 12,
-    friday: 13,
-    saturday: 14,
-    sunday: 15,
-    monday: 16,
-    tuesday: 17,
-  };
-  const n = day ? +day[1] : relative && dates[relative[0].toLowerCase()];
-  const date = n >= 10 && n <= 31 && !/\b(?!2026\b)\d{4}\b/.test(text) ? '2026-03-' + n : '';
+  const today = calendarDay();
+  const weekday = new Date(today).getUTCDay();
+  const weekdays = ['sunday','monday','tuesday','wednesday','thursday','friday','saturday'];
+  const token = relative?.[0].toLowerCase();
+  const offset = token === 'today' ? 0 : token === 'tomorrow' ? 1 :
+    (weekdays.indexOf(token) - weekday + 7) % 7 || 7;
+  const year = /\b(\d{4})\b/.exec(text)?.[1] || today.slice(0,4);
+  const march = day && +day[1] >= 1 && +day[1] <= 31
+    ? year + '-03-' + day[1].padStart(2,'0') : '';
+  const date = day ? (march >= today ? march : '') : relative ? calendarDay(offset) : '';
   const hour = times && (+times[1] % 12) + (times[3].toLowerCase() === 'pm' ? 12 : 0);
   const time = times ? String(hour).padStart(2, '0') + ':' + (times[2] || '00') : '';
   const title = text
@@ -91,7 +88,8 @@ function pendingCount() {
 }
 function dueLabel(item) {
   const date = item.when.date;
-  return date === '2026-03-10' ? 'Due today' : date ? 'Mar ' + Number(date.slice(-2)) : '';
+  return date === calendarDay() ? 'Due today' : date ? new Date(date).toLocaleDateString(
+    'en-US', {month:'short', day:'numeric', timeZone:'UTC'}) : '';
 }
 function followUpRow(item) {
   const due = dueLabel(item);
@@ -107,7 +105,7 @@ function followUpRow(item) {
 }
 function nextFollowUp() {
   const item = openFollowUps()[0];
-  if (!item || item.when.date > '2026-03-11') return '';
+  if (!item || item.when.date > calendarDay(1)) return '';
   return item.type === 'school'
     ? row('form-school', 'ClipboardList', 'School form', 'Due today')
     : followUpRow(item);

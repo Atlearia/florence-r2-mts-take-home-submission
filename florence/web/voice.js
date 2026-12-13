@@ -59,14 +59,14 @@ async function connectRoom(grant, turn, interrupt) {
     if (turn.signal.aborted || from || topic !== 'florence.status') return;
     if (bytes.length <= 2 || bytes.length > 12290) return interrupt();
     const index = (bytes[0] << 8) | bytes[1];
-    if (index >= 22 || packets.has(index)) return interrupt();
+    if (index >= 86 || packets.has(index)) return interrupt();
     packets.set(index, bytes.slice(2));
     notify?.();
   });
   await room.connect(grant.url, grant.token, {autoSubscribe:false, websocketTimeout:7500});
   if (turn.signal.aborted) {drop(); turn.signal.throwIfAborted();}
   return async ({packets: count, sha256}) => {
-    if (!Number.isInteger(count) || count < 1 || count > 22) throw Error();
+    if (!Number.isInteger(count) || count < 1 || count > 86) throw Error();
     if (packets.size < count) {
       await new Promise(resolve => {
         const timer = setTimeout(resolve, 3800);
@@ -79,6 +79,7 @@ async function connectRoom(grant, turn, interrupt) {
     const sequence = Array.from({length:count}, (_,i) => packets.get(i));
     if (sequence.some(part => !part) || count !== packets.size) throw Error();
     const audio = new Blob(sequence, {type:'audio/mpeg'});
+    if (audio.size > 1048576) throw Error();
     drop();
     turn.signal.removeEventListener('abort', drop);
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', await audio.arrayBuffer()));
@@ -141,9 +142,14 @@ export function createVoice({request, onText, onStatus}) {
   function begin(mode) {
     stop();
     const turn = active = new AbortController();
-    const timer = setTimeout(() => {
-      if (turn === active) stop('Voice session ended. Please try again.');
-    }, mode === 'mic' ? 55000 : 39000);
+    let timer;
+    turn.renew = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (turn === active) stop('Voice session ended. Please try again.');
+      }, mode === 'mic' ? 55000 : 110000);
+    };
+    turn.renew();
     turn.signal.addEventListener('abort', () => clearTimeout(timer), {once:true});
     document.addEventListener('visibilitychange', () => {
       if (document.hidden && turn === active) stop();
@@ -169,8 +175,12 @@ export function createVoice({request, onText, onStatus}) {
     if (!details.enabled) throw Error();
     return details;
   }
-  async function play(kind, answerId) {
-    if (active) {stop(); return;}
+  async function play(kind, answerId, turn) {
+    if (kind === 'screen' && !turn) return;
+    if (active) {
+      stop();
+      if (!turn) return;
+    }
     const readback = kind === null;
     if (readback && (typeof answerId !== 'string' || !answerId.trim())) return;
     if (!controls) return;
@@ -180,11 +190,15 @@ export function createVoice({request, onText, onStatus}) {
       return;
     }
     const t = begin('play');
-    try {
-      status(readback ? 'Checking the source and generated audio…' : 'Preparing speech…');
-      const settings = {voice:find('.v-name').value, tone:find('.v-tone').value,
-                        speed:Number(find('.v-speed').value)};
+    t.conversation = !!turn;
+    if (readback) status('Checking the source and generated audio…');
+    else if (kind === 'preview') status('Preparing speech…');
+    const preferences = {voice:find('.v-name').value, tone:find('.v-tone').value,
+                         speed:Number(find('.v-speed').value)};
+    async function load(part = 0) {
+      const settings = {...preferences};
       if (readback) Object.assign(settings, {answer_id:answerId,verify_audio:true});
+      else if (turn) Object.assign(settings, {turn}, part ? {part} : {});
       else settings.status = kind;
       const details = await ready(t, answerId);
       let receive;
@@ -195,19 +209,42 @@ export function createVoice({request, onText, onStatus}) {
           if (current(t)) stop('Playback connection ended.');
         });
       }
-      const reply = await call(t, readback ? 'readback' : 'speak', settings);
+      const reply = await call(t, readback ? 'readback' : turn ? 'reply' : 'speak', settings);
       const audio = receive ? await receive(reply) :
         new Blob([Uint8Array.from(atob(reply.audio), c => c.charCodeAt(0))], {type:'audio/mpeg'});
+      return {audio, next:turn && reply.next_part === part + 1 ? reply.next_part : null};
+    }
+    async function startClip({audio, next}) {
+      if (!current(t)) return;
       await ready(t, answerId);
       if (!current(t)) return;
+      t.renew();
+      if (playbackUrl) URL.revokeObjectURL(playbackUrl);
       player = new Audio(playbackUrl = URL.createObjectURL(audio));
-      player.onended = () => {if (current(t)) stop();};
+      let queued;
+      player.onended = async () => {
+        if (!current(t)) return;
+        if (!next) return stop();
+        try {
+          const clip = await queued;
+          if (clip.error) throw clip.error;
+          await startClip(clip);
+        } catch (error) {failed(t, error);}
+      };
       player.onerror = () => failed(t);
-      status('Playing synthetic speech…');
+      if (readback || kind === 'preview') status('Playing synthetic speech…');
       await player.play();
-    } catch (err) {failed(t, err);}
+      // Prepare just one part ahead. Interrupting a turn aborts that request
+      // and detaches the previous player's completion callback.
+      if (next && current(t)) queued = load(next).catch(error => ({error}));
+    }
+    try {
+      await startClip(await load());
+    } catch (err) {
+      failed(t, err);
+    }
   }
-  const announce = status => play(status);
+  const announce = (status, turn) => play(status, undefined, turn);
   const readback = answerId => play(null,answerId);
 
   async function dictate() {
@@ -278,9 +315,21 @@ export function createVoice({request, onText, onStatus}) {
     }
     find('.v-record').onclick = dictate;
     find('.v-discard').onclick = () => stop('Recording discarded.');
-    find('.v-settings').onclick = () => {stop(); panel.showModal();};
+    // Keep the active assistant inside the modal and return it on every
+    // dismissal path, including Escape, pointer and spoken commands.
+    find('.v-settings').onclick = () => {
+      stop();
+      const dock = document.querySelector('#app > .fc');
+      if (dock) panel.append(dock);
+      panel.showModal();
+    };
     find('.v-sample').onclick = () => announce('preview');
-    const close = () => {stop(); panel.close();};
+    const close = () => {
+      stop();
+      const dock = panel.querySelector('.fc');
+      if (dock) document.querySelector('#app').append(dock);
+      panel.close();
+    };
     find('.v-done').onclick = find('.v-close').onclick = close;
     panel.oncancel = e => {e.preventDefault();e.stopPropagation();close();};
     panel.onchange = () => stop();
@@ -292,5 +341,6 @@ export function createVoice({request, onText, onStatus}) {
     };
     busy(null);
   }
-  return {mount, cancel, stop:() => stop(), announce, readback};
+  return {mount, cancel, stop:() => stop(),
+    onViewChange:() => { if (!active?.conversation) stop(); }, announce, readback};
 }

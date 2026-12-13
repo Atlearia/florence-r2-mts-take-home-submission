@@ -11,7 +11,7 @@ from unittest.mock import patch
 import httpx
 import jwt
 
-from florence.voice import VoiceError, voice_action
+from florence.voice import VoiceError, reply_parts, voice_action
 
 CONFIG = {
     "ELEVEN_API_KEY": "fake",
@@ -23,6 +23,14 @@ CONFIG = {
 TONE = {"status": "preview", "voice": "Sarah", "speed": 1.0, "tone": "steady"}
 FRAME = b"ID3" + bytes(26500)
 CLIP = base64.b64encode(b"\x1a\x45\xdf\xa3" + bytes(400)).decode()
+
+
+def test_spoken_parts_limit_both_words_and_characters_without_losing_text():
+    for text in ("We go on. " * 60, "a" * 1301, "A.\n" * 170, "Hi " + "b" * 700):
+        parts = reply_parts(text)
+        assert len(parts) > 1
+        assert all(0 < len(part) <= 650 and len(part.split()) <= 80 for part in parts)
+        assert "".join("".join(part.split()) for part in parts) == "".join(text.split())
 
 
 class VoiceTests(unittest.IsolatedAsyncioTestCase):
@@ -87,18 +95,19 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(sent["voice_settings"]["speed"], 0.85)
         self.assertEqual(sent["text"], "Possible conflict. Get qualified review.")
         self.assertNotIn("turn-A", json.dumps(sent))
-        self.assertEqual(len(self.calls), 2)
-        self.assertIn(FRAME, self.calls[1].content)
+        self.assertEqual(len(self.calls), 1)
 
-    async def test_short_prompts_are_checked_before_playback(self):
+    async def test_offline_prompt_preparation_checks_words(self):
         phrase = "Which date should I check?"
         self.verify_audio(phrase)
-        await self.call("speak", status="date")
+        await self.call("speak", status="date", verify_audio=True)
         self.assertEqual(json.loads(self.calls[-2].content)["text"], phrase)
         self.verify_audio("Note saved.")
         grant = await self.call("room")
         with self.assertRaises(VoiceError) as err:
-            await self.call("speak", status="date", room=grant["room"])
+            await self.call(
+                "speak", status="date", room=grant["room"], verify_audio=True
+            )
         self.assertEqual(err.exception.status, 422)
         self.assertEqual(self.calls[-1].url.path, "/v1/speech-to-text")
 
@@ -127,6 +136,40 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(FRAME, self.calls[1].content)
         self.assertNotIn(b"blue bag", self.calls[1].content.lower())
         self.assertNotIn("text", result)
+
+    async def test_conversation_goes_straight_to_synthesis(self):
+        phrase = "The Great Houdoodle and the Hare-Raising Hat Trick!\n" * 8
+        audio = b"ID3" + bytes(400000)
+
+        def respond(request):
+            self.assertIn("/v1/text-to-speech/", request.url.path)
+            self.assertEqual(json.loads(request.content)["text"], phrase)
+            return httpx.Response(
+                200, content=audio, headers={"content-type": "audio/mpeg"}
+            )
+
+        self.reply = respond
+        result = await self.call("reply", trusted=phrase)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(base64.b64decode(result["audio"]), audio)
+        with self.assertRaises(VoiceError):
+            await self.call(
+                "readback", trusted=phrase, answer_id="source", verify_audio=True
+            )
+
+    async def test_reply_cannot_take_client_authored_text_or_a_readback_id(self):
+        for fields in (
+            {},
+            {"text": "Hi"},
+            {"trusted": "Hi", "answer_id": "note"},
+            {"trusted": "Hi", "verify_audio": False},
+            {"trusted": "Hi", "status": "screen"},
+        ):
+            with self.assertRaises(VoiceError):
+                await self.call("reply", **fields)
+        with self.assertRaises(VoiceError):
+            await self.call("speak", status="screen")
+        self.assertFalse(self.calls)
 
     async def test_untrusted_text_missing_verification_and_unresolved_quotes(self):
         for invalid in (
@@ -304,7 +347,7 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
 
         self.reply = service
         await self.call("speak", **(TONE | {"voice": "Alice", "tone": "expressive"}))
-        self.assertEqual([r.method for r in self.calls], ["GET", "POST", "POST"])
+        self.assertEqual([r.method for r in self.calls], ["GET", "POST"])
         self.assertEqual(self.calls[1].url.path, "/v1/text-to-speech/" + "A" * 20)
 
     async def test_expired_room_is_rejected_before_synthesis(self):
@@ -331,7 +374,7 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
         grant = await self.call("room")
         with self.assertRaises(VoiceError):
             await self.call("speak", room=grant["room"], **TONE)
-        self.assertEqual(len(self.calls), 3)
+        self.assertEqual(len(self.calls), 2)
         self.assertTrue(self.calls[-1].url.path.endswith("SendData"))
 
     async def test_room_grant_is_random_restricted_and_bound_to_session(self):
@@ -362,9 +405,9 @@ class VoiceTests(unittest.IsolatedAsyncioTestCase):
         answer = await self.call("speak", room=grant["room"], **TONE)
         self.assertNotIn("audio", answer)
         self.assertEqual(answer["sha256"], hashlib.sha256(FRAME).hexdigest())
-        self.assertEqual(answer["packets"], len(self.calls) - 2)
+        self.assertEqual(answer["packets"], len(self.calls) - 1)
         packets = []
-        for i, req in enumerate(self.calls[2:]):
+        for i, req in enumerate(self.calls[1:]):
             self.assertEqual(req.url.path, "/twirp/livekit.RoomService/SendData")
             packet = json.loads(req.content)
             self.assertEqual(packet["room"], grant["room"])

@@ -60,9 +60,9 @@ function dayOfMonth(value) {
   if (!m) return null;
   const month = months.findIndex((s) => s.toLowerCase() === m[1]);
   const d = /^(\d{1,2})(st|nd|rd|th)?$/.exec(m[2]);
-  const day = d ? Number(d[1]) : ordinal.indexOf(m[2]) + 1;
+  const day = d ? Number(d[1]) : ordinal.indexOf(m[2]) + 1 || numbers.indexOf(m[2]);
   // Without a year, don't resolve a leap day.
-  if (month < 0 || !day || day > [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month])
+  if (month < 0 || day < 1 || day > [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month])
     return null;
   if (d?.[2] && !ordinal[day - 1].endsWith(d[2])) return null;
   return months[month] + ' ' + day;
@@ -86,10 +86,28 @@ function replaceOnce(fields, selected, from, to) {
 
 export function formCommand(words, { forms = [], fields = {}, selected = null } = {}) {
   if (typeof words !== 'string' || words.length > 800) return null;
-  const text = words.trim().replace(/^(?:(?:hey|florence|please|can you|could you)[,.]?\s+)+/i, '');
+  let text = words.trim().replace(/^(?:(?:yo|yeah|yes|ok(?:ay)?|actually|hey|florence|please|can you|could you)[,.]?\s+)+/i, '');
   const open = /^(?:open|show(?: me)?|pull up|find) (?:the )?(.+)$/.exec(label(text));
   if (open) return findForm(open[1], forms);
   if (!Object.keys(fields).length) return null;
+  const bus = 'Transport and trips';
+  const dates = Object.keys(fields).filter(k => /\bdate\b/i.test(k));
+  if (/^Lift bus booked for /i.test(fields[bus])) dates.push(bus);
+  const dateKey = dates.includes(selected) ? selected : dates.length === 1 ? dates[0] : null;
+  const generic = /^(?:change|set|update|edit|select|correct) (?:the |this )?date(?: to (.+?))?[.!?]?$/i.exec(text);
+  if (generic) {
+    if (!dateKey) return clarify('Which date? Say the field name.');
+    if (!generic[1]) return { type: 'select', key: dateKey };
+    text = 'change ' + (dateKey === bus ? 'bus date' : dateKey) + ' to ' + generic[1];
+  }
+  if (dates.includes(selected)) {
+    const value = text.replace(/^(?:make it|change (?:it )?to|set it to|to|on) /i, '');
+    if (monthPrefix.test(value)) text = 'change ' + (selected === bus ? 'bus date' : selected) + ' to ' + value;
+  }
+  if (/^(?:change|edit|select) (?:the )?(?:lift )?bus date[.!?]?$/i.test(text) && dates.includes(bus))
+    return { type: 'select', key: bus };
+  if (selected && /^(?:change it to|set it to|make it|replace it with) /i.test(text))
+    text = text.replace(/^(?:change it to|set it to|make it|replace it with) /i, 'change to ');
   const keyFor = (s) => {
     const matches = Object.keys(fields).filter((key) => label(key) === label(s));
     return matches.length === 1 ? matches[0] : null;
@@ -117,10 +135,10 @@ export function formCommand(words, { forms = [], fields = {}, selected = null } 
     }
     return { type: 'change', key, value };
   }
-  const select = /^(?:edit|select|fill in|fill) (?:the )?(.+)$/i.exec(text);
+  const select = /^(?:edit|change|update|select|choose|fill in|fill) (?:the )?(.+)$/i.exec(text);
   if (select) {
     const key = keyFor(select[1]);
-    return key ? { type: 'select', key } : clarify();
+    return key ? { type: 'select', key } : /^(?:change|update) /i.test(text) ? null : clarify();
   }
   const replace = /^replace (.+?) with (.+)$/i.exec(text);
   if (replace) {

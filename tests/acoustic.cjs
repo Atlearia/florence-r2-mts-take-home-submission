@@ -77,14 +77,17 @@ writeFileSync(file, clip);
     await p.locator('#login button').click();
     await p.getByRole('heading', { name: 'Hello, Morgan' }).waitFor();
     if (pdf) {
-      await p.getByRole('button', { name: 'Care recipients' }).click();
-      await p.getByRole('button', { name: /Odel/ }).click();
-      await p.locator('.care-person[aria-expanded=true]').waitFor();
+      await p.locator('.fc-toggle').click();
+      await p.locator('[data-do=ask-record]').click();
+      await p.fill('#ask-text', 'Talk about Odel');
+      await p.locator('[data-do=ask-send]').click();
+      await p.locator('.ask-people button').filter({hasText:'Odel'}).click();
+      await p.locator('.identity').filter({hasText:'Odel'}).waitFor();
     }
     await p.locator('.fc-start').click();
     await p
       .waitForFunction(
-        (form) => form ? document.querySelector('.ink-review.ink-ready') !== null : page === 'calendar',
+        (form) => form ? !!document.querySelector('.ink-review') : !!document.querySelector('[data-do=calendar-new]'),
         pdf,
         { timeout: 30000 },
       )
@@ -99,13 +102,14 @@ writeFileSync(file, clip);
       });
     await p.waitForFunction(() => window.finished > 0);
     if (pdf) {
+      await p.locator('.ink-ready').waitFor();
       assert.equal(await p.locator('.ink-caption b').textContent(), hospital ? 'Appointment date' : 'Transport and trips');
       if(hospital) assert.match(await p.locator('.ink-line').textContent(),/K43-001/);
       assert.equal(await p.locator('.ink-before').textContent(),'October 15');
       assert.equal(await p.locator('.ink-after').textContent(), 'October 16');
       assert.equal(await p.locator('.ink-saved').count(), 0);
     }
-    assert.deepEqual(cues, [pdf ? 'draft' : 'calendar']);
+    assert.deepEqual(cues, [pdf ? 'approveChange' : 'calendar']);
     await p.locator('.fc-live').click();
     assert.equal(await p.locator('.fc-live').count(), 0);
     assert.deepEqual(problems, []);

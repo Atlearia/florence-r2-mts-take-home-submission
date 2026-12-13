@@ -21,6 +21,10 @@ _ELEVEN = "https://api.elevenlabs.io"
 _LIVEKIT = re.compile(r"wss://[a-z0-9-]{1,63}\.livekit\.cloud")
 _CLIP_LIMIT = 2 * 1024**2
 _PACKET = 12 * 1024
+_REPLY_PART = 650
+# A clip with many short words can run over the MP3 budget even below
+# the character limit, especially at the slowest playback speed.
+_REPLY_WORDS = 80
 _FORMATS = {
     "audio/webm": (0, b"\x1a\x45\xdf\xa3"),
     "audio/ogg": (0, b"OggS"),
@@ -32,7 +36,8 @@ _FIELDS = {
     "options": {"answer_id"},
     "room": set(),
     "transcribe": {"audio", "mime"},
-    "speak": {"room", "speed", "status", "tone", "voice"},
+    "speak": {"room", "speed", "status", "tone", "voice", "verify_audio"},
+    "reply": {"room", "speed", "tone", "voice"},
     "readback": {"room", "speed", "answer_id", "verify_audio", "tone", "voice"},
 }
 
@@ -226,6 +231,27 @@ def _words(text):
     ).split()
 
 
+def reply_parts(text):
+    """Keep each MP3 under the transport budget, splitting at natural pauses."""
+    parts = []
+    text = text.strip()
+    while text:
+        window = text[:_REPLY_PART]
+        words = list(re.finditer(r"\S+", window))
+        if len(words) > _REPLY_WORDS:
+            window = window[:words[_REPLY_WORDS].start()]
+        elif len(window) == len(text):
+            parts.append(text)
+            break
+        end = max(window.rfind(p) for p in (". ", "! ", "? ", "\n"))
+        if end < len(window) // 2:
+            end = max(window.rfind(p) for p in (" ", "\n", "\t"))
+        cut = end + 1 if end > 0 else len(window)
+        parts.append(window[:cut].strip())
+        text = text[cut:].lstrip()
+    return parts
+
+
 async def _perform(client, action, data, authorized, session, cfg, trusted_text):
     headers = {"xi-api-key": cfg["ELEVEN_API_KEY"]}
     if action == "transcribe":
@@ -234,8 +260,9 @@ async def _perform(client, action, data, authorized, session, cfg, trusted_text)
         }
 
     status = data.get("status")
-    if action == "readback":
-        _require(data.get("verify_audio") is True)
+    if action in ("readback", "reply"):
+        if action == "readback":
+            _require(data.get("verify_audio") is True)
         spoken = trusted_text
     else:
         _require(isinstance(status, str) and status in BRIEF)
@@ -273,19 +300,20 @@ async def _perform(client, action, data, authorized, session, cfg, trusted_text)
     audio = _available(response).content
     if not (
         response.headers.get("content-type", "").startswith("audio/mpeg")
-        and 100 < len(audio) <= 256 * 1024
+        and 100 < len(audio) <= 1024 * 1024
         and (audio.startswith(b"ID3") or (audio[0] == 255 and audio[1] & 0xE0 == 0xE0))
     ):
         raise VoiceError(502, "No playable audio. Please use the text on screen.")
     if "room" in data:
         _verify_room(cfg, session, data["room"])
-    # Verify cues as well as excerpts before releasing any bytes to the listener.
-    # Never prime the recognizer with the expected words.
-    actual = await _transcript(
-        client, headers, {"file": ("verify.mp3", audio, "audio/mpeg")}, authorized
-    )
-    if _words(spoken) != _words(actual):
-        raise VoiceError(422, "Audio verification failed. Please use the text.")
+    # Only literal record readback and offline cue preparation need the
+    # independent word comparison. Live conversation goes straight to playback.
+    if data.get("verify_audio") is True:
+        actual = await _transcript(
+            client, headers, {"file": ("verify.mp3", audio, "audio/mpeg")}, authorized
+        )
+        if _words(spoken) != _words(actual):
+            raise VoiceError(422, "Audio verification failed. Please use the text.")
     if "room" in data:
         return await _send_packets(
             client, cfg, session, authorized, data["room"], audio
@@ -308,7 +336,14 @@ async def voice_action(
     action = payload.get("action")
     _require(isinstance(action, str) and action in _FIELDS)
     _require(payload.keys() <= _FIELDS[action] | {"generation", "action", "consent"})
-    if action == "readback" or "answer_id" in payload:
+    if action == "reply":
+        # The HTTP handler resolves the exact text from a signed exchange.
+        # Neither an arbitrary text argument nor a source grant is accepted.
+        _require(
+            isinstance(trusted_text, str)
+            and 0 < len(trusted_text.strip()) <= _REPLY_PART
+        )
+    elif action == "readback" or "answer_id" in payload:
         answer_id = payload.get("answer_id")
         _require(isinstance(answer_id, str) and 0 < len(answer_id.strip()) <= 256)
         if (

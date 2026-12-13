@@ -16,6 +16,10 @@ class Problem(Exception):
         self.status, self.detail = status, detail
 
 
+class ProviderBusy(Problem):
+    """The session meter rejected the request before any provider work."""
+
+
 def denied():
     raise Problem(403, "I can't provide that information.")
 
@@ -283,7 +287,7 @@ class Scope:
         # The same bucket is shared by all tabs of the active session.
         stamp = int(time.time() * 1000)
         if stamp - self.session["last_call"] < 800:
-            raise Problem(
+            raise ProviderBusy(
                 429, "Please wait a moment before the next voice or AI request."
             )
         self.tx.query(

@@ -175,17 +175,101 @@ dialog.v-panel .v-selectors label:first-child {
   margin: 0;
   padding: clamp(32px, 9dvh, 80px) 0;
 }
-#ask-response:empty {
-  display: none;
+/* The thread scrolls independently of the composer and the microphone. */
+.chat-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-bottom: 10px;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--paper);
+  padding-bottom: 6px;
 }
-#ask-response {
-  margin: 14px 0;
-  padding: 14px 16px;
-  border-radius: 16px;
-  background: var(--mint);
+#ask-current { scroll-margin-top: 62px; }
+@media (max-height: 540px) {
+  .chat-heading { position: static; }
+  #ask-current { scroll-margin-top: 0; }
+}
+.chat-heading h1 {
+  font-size: clamp(1.72rem, 8vw, 2.1rem);
+  margin: 0;
+}
+.chat-heading .link, .fc-turn .link[data-do=chat-reset] {
+  font-size: .87rem;
+  min-height: 44px;
+  color: var(--green);
+  margin: 0;
+  text-decoration: none;
+}
+#ask-start>p { margin: 0 0 10px; }
+#ask-log, #ask-pending { overflow-wrap: anywhere; }
+#ask-pending[hidden] { display:none; }
+#ask-current[aria-busy=true] #ask-options button { visibility:hidden; }
+.chat-scroll:has(#ask-current[aria-busy=true]) #ask-start { display:none; }
+#ask-log[hidden], #ask-start[hidden] { display: none; }
+#ask-current, .talk-past { padding-top: 8px; }
+.talk-past { margin-bottom: 12px; }
+.talk-question {
+  white-space: pre-wrap;
+  width: fit-content;
+  max-width: 90%;
+  margin: 0 0 10px auto;
+  padding: 10px 14px;
   color: var(--ink);
-  line-height: 1.45;
+  background: var(--sand);
+  border-radius: 18px 18px 4px 18px;
 }
+.chat-scroll + footer { text-align: left; padding-top: 0; }
+.chat-scroll + footer > details { padding-inline: 4px; }
+.chat-scroll + footer summary { font-size: .88rem; }
+.chat-scroll + footer .fields { margin: 0 0 12px; max-height: 32dvh; overflow: auto; }
+.chat-composer {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--card);
+  border: 1px solid #aa9d8b;
+  padding: 5px;
+  border-radius: 28px;
+}
+.chat-composer:focus-within { border-color: var(--green); }
+.chat-composer #ask-text {
+  flex: 1;
+  field-sizing: content;
+  font: inherit;
+  line-height: 1.35;
+  min-height: 44px;
+  max-height: min(120px, 22dvh);
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  padding: 11px 3px;
+  resize: none;
+  background: transparent;
+}
+.chat-composer .iconbtn {
+  background: var(--green);
+  color: var(--card);
+  width: 44px;
+  height: 44px;
+  flex: none;
+}
+.chat-composer .ask-talk { margin: 0; border: 0; }
+.ask-talk .fc { padding: 0; max-height: none; overflow: visible; }
+.ask-talk .fc .fc-start { padding: 0; min-width: 44px; }
+.chat-composer:has(.fc-live) :is(#ask-text, .iconbtn),
+.ask-talk .fc .fc-start:not(.fc-live)::after, .ask-talk .fc .fc-toggle, .fc-turn:empty { display: none; }
+.chat-composer:has(.fc-live) .ask-talk,
+.chat-composer:has(.fc-status:not(:empty)) .ask-talk { flex: 1; min-width: 0; }
+.chat-composer:has(.fc-status:not(:empty)):not(:has(.fc-live)) { flex-wrap: wrap; }
+.chat-composer:has(.fc-status:not(:empty)):not(:has(.fc-live)) .ask-talk { flex-basis: 100%; }
+.ask-talk .fc-caption { flex: 1; text-align: left; }
+.ask-talk .fc-hint { text-align: left; }
+#ask-log article .link { font-size: .88rem; margin: 0; min-height: 42px; }
+#ask-log .talk-reply { font-weight: 500; }
 .ask-tools {
   display: flex;
   flex-wrap: wrap;
@@ -214,6 +298,67 @@ dialog.v-panel .v-selectors label:first-child {
 .ask-people .row:last-child {
   border: 0;
 }
+.fc .fc-turn {
+  text-align: left;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  max-height: 40dvh;
+  scrollbar-width: thin;
+  border-radius: 18px;
+}
+:is(.fc-turn, #ask-log) .talk-reply {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  background: var(--mint);
+  color: var(--ink);
+  padding: 12px 16px;
+  line-height: 1.4;
+  border-radius: 18px 18px 18px 5px;
+}
+.fc-turn .ask-people {
+  margin: 6px 0 0;
+  padding: 0 4px;
+}
+.fc-turn .row {
+  color: var(--ink);
+  min-height: 52px;
+  padding: 6px;
+  gap: 8px;
+  border-radius: 0;
+}
+.fc-turn .row strong {
+  font-size: .92rem;
+}
+:is(.fc-turn, #ask-log) article {
+  margin-top: 6px;
+  padding: 12px 14px;
+  border-radius: 16px;
+  background: var(--card);
+  border: 1px solid var(--line);
+}
+:is(.fc-turn, #ask-log) article blockquote {
+  margin: 0;
+  white-space: pre-wrap;
+  font: inherit;
+}
+:is(.fc-turn, #ask-log) article details {
+  margin: 6px 0 0;
+  font-size: .92rem;
+}
+:is(.fc-turn, #ask-log) article details p {
+  white-space: pre-wrap;
+}
+.fc-turn .ask-tools {
+  margin-bottom: 0;
+}
+:is(.fc-turn, #ask-log) .talk-scope {
+  display: block;
+  margin: 0 0 5px;
+  font-size: .84rem;
+  font-weight: 600;
+}
+
 #ask-options .link, .ask-people strong {
   overflow-wrap: anywhere;
   min-width: 0;
@@ -294,19 +439,77 @@ nav.destinations {
   box-shadow: none;
   border: 0;
 }
-.recipient .pdf-talk {
-  margin: 0 12px 8px;
-}
 .care-person:is(:hover, :focus-visible) {
   box-shadow: inset 0 0 0 2px var(--green);
 }
-@media (max-height: 860px) {
-  .glass:has(.workspace-tabs) .talk .bloom {
-    width: clamp(108px, 20dvh, 170px);
+/* The phone frame, scan controls and tab bar all reduce the space Home has. */
+@media (min-height: 521px) {
+  .today:has(.simple-home) { container: home / size; }
+  .simple-home {
+    gap: clamp(4px, 1.4cqh, 12px);
+    padding-bottom: clamp(6px, 1.8cqh, 16px);
   }
-  .glass:has(.workspace-tabs) .destinations .row {
-    min-height: clamp(50px, 7.4dvh, 64px);
+  .simple-home .talk .bloom { width: clamp(96px, 29cqh, 210px); }
+  .simple-home .destinations .row {
+    min-height: clamp(46px, 10.6cqh, 72px);
+    padding-block: 4px;
   }
+  .simple-home .destinations .round {
+    width: clamp(32px, 7.3cqh, 42px);
+    height: clamp(32px, 7.3cqh, 42px);
+  }
+  .simple-home .greeting h1 { font-size: clamp(2rem, 8.5cqh, 2.85rem); margin-top: 0; }
+  @container home (height < 430px) {
+    .simple-home { --voice-columns: minmax(min-content, 44%) minmax(0, 1fr); }
+    .simple-home .talk .fc-caption { text-align: left; }
+    .simple-home .talk .bloom { width: clamp(76px, 24cqh, 96px); }
+    .simple-home .talk .mic { width: 55%; }
+  }
+}
+@media (max-height: 520px) {
+  .simple-home { --voice-columns: minmax(min-content, 44%) minmax(0, 1fr); }
+  .simple-home .talk .bloom { width: 82px; }
+  .simple-home .talk .mic { width: 55%; }
+  .simple-home .talk .fc-caption { text-align: left; }
+}
+/* Use the shortcut card's space for replies. Its rows still size the track
+   so neither a new turn nor a long reply can move the stop button. */
+.home.simple-home {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto auto;
+  align-content: space-evenly;
+}
+.simple-home .talk .fc { padding: 0; }
+.simple-home .talk .fc-line {
+  display: grid;
+  grid-template-columns: var(--voice-columns, minmax(0, 1fr));
+  column-gap: 10px;
+  justify-items: center;
+  width: min(100%, 340px);
+  margin-inline: auto;
+}
+.simple-home .fc-start:focus-visible { outline-offset: -3px; }
+.simple-home .talk:has(.fc-live) { display: contents; }
+.simple-home .fc:has(.fc-live) {
+  grid-area: 2 / 1 / 4;
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.simple-home:has(.fc-live) .destinations {
+  grid-area: 3 / 1;
+  visibility: hidden;
+}
+.simple-home .fc:has(.fc-live) :is(.fc-turn, .fc-hint) {
+  grid-row: 2;
+  min-height: 0;
+  max-height: none;
+  contain: size;
+  overflow-y: auto;
+}
+@supports not (grid-template-rows: subgrid) {
+  .simple-home .fc:has(.fc-live) { grid-template-rows: auto 1fr; }
 }
 .card.brief-passage {
   padding: 14px;
@@ -333,3 +536,46 @@ nav.destinations {
 .brief-passage .link {
   margin: 0;
 }
+
+.mail-empty {
+  display: grid;
+  place-items: center;
+  color: var(--dim);
+  padding-block: 14dvh;
+}
+.mail-empty svg { color: var(--green); }
+.outgoing-row {
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  gap: 12px;
+  text-align: left;
+  align-items: center;
+  border-bottom: 1px solid var(--line);
+  padding-block: 16px;
+  overflow-wrap: anywhere;
+}
+.outgoing-row svg { color: var(--green); }
+.outgoing-row small { display: block; color: var(--dim); }
+.fields.compose {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  padding-inline: 16px;
+  gap: 0;
+}
+.fields.compose label:not(.compose-body) {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  color: var(--green);
+  border-bottom: 1px solid var(--line);
+}
+.fields.compose :is(input, textarea) {
+  background: transparent;
+  border: 0;
+  padding-inline: 0;
+  font-size: 1rem;
+  border-radius: 4px;
+}
+.fields.compose textarea { resize: vertical; min-height: 24dvh; }

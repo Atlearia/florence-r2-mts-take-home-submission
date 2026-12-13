@@ -37,8 +37,32 @@ const account = (() => {
     routine = [];
     if (keepPreferences) return;
     accessTools.clear();
-    prefs = { seconds: 2 };
+    prefs = { seconds: 2, captions: true };
     document.documentElement.classList.remove('large', 'still');
+  }
+
+  // A device preference for the signed-in caregiver, shared across their records.
+  function loadCaptions(actor) {
+    const key = 'florence.voiceCaptions.' + actor;
+    if (prefs.captionKey === key) return;
+    prefs.captionKey = key;
+    prefs.captions = true;
+    try {
+      prefs.captions = localStorage.getItem(key) !== 'off';
+    } catch {
+      // The switch still works for this session when browser storage is blocked.
+    }
+  }
+
+  function setCaptions(enabled) {
+    prefs.captions = enabled;
+    $('[data-do="voice-captions"]')?.setAttribute('aria-checked', String(enabled));
+    if (!prefs.captionKey) return;
+    try {
+      localStorage.setItem(prefs.captionKey, enabled ? 'on' : 'off');
+    } catch {
+      $('#announce').textContent = 'Caption setting changed for this session only.';
+    }
   }
 
   function endAccess(id) {
@@ -174,6 +198,13 @@ const account = (() => {
       title('My profile') +
         '<div class="profile-name">' + icon('CircleUserRound', 32) + esc(name) + '</div>' +
         preferences +
+        btn(
+          'voice-captions',
+          '<span class="round">' + icon('MessageSquareText', 22) + '</span>' +
+            '<strong>Voice captions</strong><span class="caption-switch" aria-hidden="true"></span>',
+          'row',
+          'role="switch" aria-checked="' + prefs.captions + '"',
+        ) +
         link('sign-out', 'Sign out'),
     );
   }
@@ -194,6 +225,10 @@ const account = (() => {
     }
   }
   function handle(key) {
+    if (page === 'account' && key === 'voice-captions') {
+      setCaptions(!prefs.captions);
+      return true;
+    }
     if (page === 'welcome' && (key === 'setup-self' || key === 'setup-care')) {
       enter(key === 'setup-self' ? 'sam' : 'kit');
       return true;
@@ -232,6 +267,9 @@ const account = (() => {
     welcome,
     handle,
     reset,
+    loadCaptions,
+    setCaptions,
+    captions: () => prefs.captions,
     openKit: () => enter('kit'),
     subjects,
     phrases: () => prefs.phrases,

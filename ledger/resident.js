@@ -159,6 +159,11 @@ const FlorenceControl = (() => {
     cloud,
     offline,
     respond,
+    startConversation,
+    endConversation,
+    dismissOffer,
+    hasOffer,
+    reviewTarget,
     options,
     check,
     cancel,
@@ -168,6 +173,12 @@ const FlorenceControl = (() => {
     bar.className = 'fc';
     bar.setAttribute('aria-label', 'Florence controls');
     bar.innerHTML = mobile.controls;
+    if (window.careWorkspace)
+      bar.querySelector('.fc-panel').insertAdjacentHTML('beforeend',
+        link('ask-record', 'Open conversation', 'MessageCircle'));
+    const reply = document.createElement('div');
+    reply.className = 'fc-turn';
+    bar.append(reply);
     const get = (s) => bar.querySelector(s);
     const input = get('.fc-input input'),
       toggle = get('.fc-toggle'),
@@ -178,6 +189,13 @@ const FlorenceControl = (() => {
     const hint = (text) => (get('.fc-hint').textContent = text);
     // Keep the stable words in place as the recognizer revises the end of a phrase.
     function caption(text, interim = false) {
+      const enabled = account.captions();
+      transcript.setAttribute('aria-hidden', String(!enabled));
+      if (!enabled) {
+        transcript.replaceChildren();
+        transcript.classList.remove('interim');
+        return;
+      }
       const words = text.match(/\S+\s*/g) || [];
       let i = 0;
       while (i < words.length && transcript.children[i]?.textContent === words[i]) i++;
@@ -205,6 +223,7 @@ const FlorenceControl = (() => {
     }
     const valid = () => !disposed && !document.hidden && current();
     let listening,
+      approval,
       turn,
       disposed = false;
     function reset() {
@@ -215,15 +234,19 @@ const FlorenceControl = (() => {
       hint('');
     }
     function stop(message = '') {
+      approval = null;
       listening?.abort();
       listening = null;
       reset();
+      endConversation?.();
+      reply.replaceChildren();
+      reply.onclick = null;
       start.setAttribute('aria-label', 'Talk to Florence');
       start.classList.remove('fc-live', 'fc-events');
       get('.fc-install').hidden = true;
       activity('');
       status(message);
-      if (!bar.closest('.talk, .pdf-talk')) {
+      if (!window.careWorkspace && !bar.closest('.talk, .ask-talk')) {
         if (bar.isConnected && message) $('#announce').textContent = message;
         bar.remove();
       }
@@ -237,13 +260,26 @@ const FlorenceControl = (() => {
       if (open) input.focus();
       if (!open) input.value = '';
     }
+    get('[data-do=ask-record]')?.addEventListener('click', () => expand(false));
     function begin() {
+      // Freeze what was actually on screen when this utterance started.
+      // A delayed transcript cannot approve a review that appeared later.
+      approval = listening && reviewTarget?.();
       reset();
+      reply.replaceChildren();
+      reply.onclick = null;
       turn = new AbortController();
       return turn.signal;
     }
     async function submit(text, signal = begin()) {
       if (signal.aborted || !valid()) return;
+      if (listening && (typeof text !== 'string' || !text.trim())) {
+        dismissOffer?.();
+        activity('listening');
+        hint('Could you say that again?');
+        if (options?.reply) await respond?.({ type: 'retry' }, '', signal);
+        return;
+      }
       if (typeof text !== 'string' || !text.trim() || text.length > 800)
         return stop('Try a shorter command.');
       const action = /^(?:hey|hi|hello)[, ]+florence[.!?]*$/i.test(text.trim())
@@ -254,7 +290,7 @@ const FlorenceControl = (() => {
         cancel?.();
         return;
       }
-      if (action.type === 'cancel') {
+      if (action.type === 'cancel' && !options?.conversation && !(listening && reviewTarget)) {
         stop('Cancelled. Check any open draft on screen.');
         cancel?.();
         return;
@@ -262,21 +298,27 @@ const FlorenceControl = (() => {
       if (listening) caption(text.trim());
       activity('working');
       try {
-        const result =
-          action.type === 'blocked'
+        const blocked = !options?.conversation && action.type === 'blocked' && !(listening && reviewTarget) &&
+          !(listening && hasOffer?.() && /^yes,?(?: please)?[.!]?$/i.test(text.trim()));
+        if (blocked) dismissOffer?.();
+        const result = blocked
             ? 'Use the review button on screen. Voice cannot approve changes.'
-            : await run(action, signal, !!options?.route, text.trim());
+            : await run(action, signal, !!options?.route, text.trim(), listening || options?.conversation ? reply : null, approval, !!listening);
         if (signal.aborted || !valid()) return;
-        const feedback =
-          result || (action.type === 'listen' ? '' : 'Try “Open calendar” or “Draft an email”.');
+        // The conversation already shows the completed question above its reply.
+        if (!account.captions() || (result?.cue && bar.closest('.ask-talk'))) caption('');
+        const feedback = result?.cue ? '' :
+          result || (action.type === 'listen' ? '' : 'Could you say that again?');
+        if (!result?.cue) reply.replaceChildren();
         hint(/^Opened /.test(feedback) ? '' : feedback);
         activity(listening ? 'listening' : '');
-        if (listening && options?.reply && action.type !== 'listen')
+        const conversationalReply = result?.turn && !result.navigation;
+        if (listening && (options?.reply || conversationalReply) && (action.type !== 'listen' || result?.cue))
           await respond?.(action, result, signal);
       } catch {
         if (!signal.aborted && valid()) {
           activity(listening ? 'listening' : '');
-          status('Please try again.');
+          hint('Could you say that again?');
           if (listening && options?.reply) await respond?.({ type: 'retry' }, '', signal);
         }
       }
@@ -367,7 +409,12 @@ const FlorenceControl = (() => {
           );
         };
         engine.onend = () => {
-          if (alive()) stop('Microphone stopped. You can type.');
+          if (!alive()) return;
+          if (!started) return stop('Microphone stopped. You can type.');
+          // Some on-device engines end a session at a pause without an error.
+          discard();
+          if (utterance) reset();
+          setTimeout(listen, 250);
         };
         try {
           engine.start();
@@ -378,14 +425,16 @@ const FlorenceControl = (() => {
       listen();
     }
 
-    async function startListening() {
+    async function startListening(resuming = false) {
       if (listening) {
         stop();
         cancel?.();
         return;
       }
-      if (!valid() || !bar.closest('.talk, .pdf-talk')) return;
+      if (!valid() || (!resuming && !bar.isConnected)) return;
       stop();
+      if (resuming && !bar.isConnected) $('#app').append(bar);
+      startConversation?.();
       activity('checking');
       listening = new AbortController();
       const owner = listening.signal;
@@ -417,7 +466,7 @@ const FlorenceControl = (() => {
       }
       try {
         if (options?.cloud) {
-          await cloud.listen({ owner, begin, submit, activity, level, stop, valid });
+          await cloud.listen({ owner, begin, submit, activity, level, stop, valid, status, dismissOffer });
         } else {
           await check?.(owner);
           if (!owner.aborted && offline && window.AudioWorkletNode && navigator.mediaDevices)
@@ -430,7 +479,6 @@ const FlorenceControl = (() => {
               status,
               stop,
               valid,
-              retry: (signal) => options?.reply && respond?.({ type: 'retry' }, '', signal),
             });
           else if (!owner.aborted) await local(owner);
         }
@@ -461,7 +509,7 @@ const FlorenceControl = (() => {
       if (listening) stop('');
     };
     toggle.onclick = () => expand(get('.fc-panel').hidden);
-    start.onclick = startListening;
+    start.onclick = () => startListening();
     get('.fc-go').onclick = () => {
       if (!input.value.trim()) return input.focus();
       const text = input.value;
@@ -483,6 +531,10 @@ const FlorenceControl = (() => {
     bar.oninput = () => stop('');
     const manual = (e) => {
       if (!e.isTrusted || bar.contains(e.target)) return;
+      // The chat view renders its reply outside the microphone bar. Let its
+      // checked chooser capture the offered action before it stops listening.
+      if (e.target.closest('#ask-options [data-do^="assistant-"]') &&
+          (e.type === 'click' || (e.type === 'keydown' && ['Enter', ' '].includes(e.key)))) return;
       if (e.target.closest('.v-controls,.v-panel,[data-do=play-answer]') && !listening && !turn)
         return;
       if (e.type === 'click') expand(false);
@@ -504,6 +556,15 @@ const FlorenceControl = (() => {
       stop,
       expand,
       listening: () => !!listening,
+      async resume(continuation) {
+        void startListening(true);
+        if (!listening || !valid()) return;
+        const signal = begin();
+        const result = await continuation(signal, reply);
+        if (!valid() || signal.aborted) return;
+        if (typeof result === 'string' && !result.startsWith('Opened ')) hint(result);
+        if (options?.reply || result?.turn) await respond?.({ type: 'resume' }, result, signal);
+      },
       manual,
       dispose() {
         if (disposed) return;

@@ -49,10 +49,12 @@ const ledgerControl = (() => {
       }
     }
     if (panel) {
-      const home = $('.talk, .pdf-talk');
+      const home = $('.talk, .ask-talk');
+      const fullChat = panel.bar.querySelector('.fc-panel [data-do="ask-record"]');
+      if (fullChat) fullChat.hidden = page !== 'today';
       if (home) home.prepend(panel.bar);
-      // An existing hands-free session keeps its stop control during navigation.
-      else if (panel.listening()) $('#app').append(panel.bar);
+      // Keep the same input, reply and stop control when a task changes screens.
+      else if (window.careWorkspace || panel.listening()) $('#app').append(panel.bar);
     }
   }
   // Versioned view contract. Keep private fields and local record IDs inside Ledger.
@@ -281,10 +283,13 @@ const ledgerControl = (() => {
       const before = page;
       if (page === 'editor' && draftAction() !== 'Review')
         return 'Use the editor button to continue.';
-      handle(key);
-      if (before === page) return 'Check the fields before review.';
-      FlorenceControl.mark($('h1'));
-      return 'Review the exact details. Only a button can confirm.';
+      const reviewed = () => {
+        if (before === page) return 'Review did not open. Check the draft fields.';
+        FlorenceControl.mark($('h1'));
+        return 'Review is open. No changes have been committed.';
+      };
+      const result = handle(key);
+      return result?.then ? result.then(reviewed) : reviewed();
     } else if (editing()) return 'Finish this draft or use Back on screen first.';
     else if (type === 'appointment' && value) {
       return mobileAssistant.appointment(value);
@@ -312,7 +317,15 @@ const ledgerControl = (() => {
   }
   return {
     sync,
+    noteText(value, replace) {
+      if (!active() || state.care !== bound || document.hidden || page !== 'editor') return;
+      const draft = $('#draft');
+      if (!draft || !value) return;
+      const next = replace ? value : [draft.value.trimEnd(), value].filter(Boolean).join(' ');
+      return field(draft, next) || 'That text is too long for this note.';
+    },
     listening: () => !!panel?.listening(),
+    resume: (continuation) => panel?.resume(continuation),
     dispatch,
     stop: () => panel?.stop(''),
   };

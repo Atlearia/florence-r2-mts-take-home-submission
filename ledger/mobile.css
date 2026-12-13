@@ -298,11 +298,24 @@
 .talk .fc-live .mic {
   background: var(--green);
 }
-.talk .fc-line:has(.fc-live) .fc-caption {
+.fc-line:has(.fc-live) {
+  flex-wrap: nowrap;
+}
+.fc-line:has(.fc-live) .fc-caption {
   display: block;
   height: max(46px, 2.7em);
+  line-height: max(23px, 1.35em);
+  max-height: none;
+  min-width: 0;
   margin: 0;
   align-content: center;
+}
+.fc-caption[aria-hidden='true'] {
+  visibility: hidden;
+}
+.access-large .fc-line:has(.fc-live) .fc-caption {
+  min-height: 56px;
+  line-height: max(28px, 1.35em);
 }
 .fc-caption {
   width: 100%;

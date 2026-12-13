@@ -47,6 +47,7 @@ async function run() {
       if (!sdk.Room || !sdk.RoomEvent.DataReceived || !sdk.setLogLevel) throw Error('LiveKit export mismatch');
       window.calls = [];
       window.checks = [];
+      window.replies = [];
       window.mode = 'ok';
       window.last = '';
       window.plays = window.stops = window.prompted = 0;
@@ -72,7 +73,7 @@ async function run() {
         }
       };
       window.Audio = class {
-        async play(){plays++;}
+        async play(){window.clip = this; plays++;}
         pause(){ window.paused = true; }
         load(){}
         removeAttribute(){}
@@ -89,6 +90,20 @@ async function run() {
           return {text:'Packed forty cards.'};
         }
         if (payload.action === 'room') return {room:'synthetic'};
+        if (payload.action === 'reply') {
+          replies.push(payload);
+          if (mode === 'reject-once') {
+            window.mode = 'ok';
+            throw Object.assign(Error(), {status:422, audioMismatch:true});
+          }
+          if (['two-parts','hold-part'].includes(mode) && !payload.part)
+            return {audio:'YWJj', next_part:1};
+          if (mode === 'hold-reply' || mode === 'hold-part') {
+            window.replySignal = signal;
+            await new Promise(resolve => { window.releaseReply = resolve; });
+          }
+          return {audio:payload.part ? 'ZGVm' : 'YWJj'};
+        }
         if (payload.action === 'speak' || payload.action === 'readback') {
           if (payload.action === 'speak') window.spoken = [payload.status,'verbosity' in payload];
           if (payload.action === 'readback' &&
@@ -126,6 +141,20 @@ async function run() {
     assert.equal(await page.locator('.v-allow, .v-room').count(),0);
     await page.selectOption('.v-speed','0.9');
     await button('Done');
+    await page.evaluate(() => {
+      const root = document.createElement('main');
+      root.id = 'app';
+      root.innerHTML = '<section class="fc"><button>Stop listening</button></section>';
+      document.body.append(root);
+    });
+    for (const method of ['Escape', 'Close voice settings', 'Done']) {
+      await button('Voice settings');
+      assert(await panel.getByText('Stop listening').isVisible());
+      if (method === 'Escape') await page.keyboard.press('Escape');
+      else await button(method);
+      assert(await page.locator('#app > .fc').isVisible(), method);
+    }
+    await page.locator('#app').evaluate(root => root.remove());
     await page.evaluate(()=>voice.mount(document.querySelector('#test')));
     assert.ok(await page.isEnabled('.v-sample'));
     assert.equal(await page.inputValue('.v-speed'),'0.9');
@@ -200,6 +229,64 @@ async function run() {
     await page.evaluate(()=>voice.announce('date'));
     assert.deepEqual(await page.evaluate(()=>spoken),['date',false]);
     await reset();
+    assert.equal(await page.isChecked('.v-readback'),false);
+    const turn = {
+      question:'What comes after Tuesday?', answer:'Wednesday.', audible:true, at:1, proof:'synthetic',
+    };
+    const {plays:played, calls:prior} = await state();
+    await page.evaluate(()=>{window.useRoom=false; return voice.announce('screen');});
+    assert.deepEqual((await state()).calls, prior);
+    assert.equal((await state()).plays,played);
+
+    // The mock would accept a second request. Rejection must leave the answer silent.
+    await page.evaluate(t=>{window.mode='reject-once'; return voice.announce('screen',t);}, turn);
+    assert.deepEqual((await state()).calls.slice(prior.length), ['options','reply']);
+    assert.equal((await state()).plays,played);
+    await page.evaluate(t=>voice.announce('screen',t), turn);
+    assert.equal((await state()).plays,played+1);
+    await button('Stop');
+
+    // A late response from the previous selection must never start playback.
+    await page.evaluate(t=>{
+      window.mode='hold-reply';
+      window.pendingReply=voice.announce('screen',t);
+    }, turn);
+    await page.waitForFunction(()=>!!window.releaseReply);
+    await reset();
+    assert.ok(await page.evaluate(()=>replySignal.aborted));
+    await page.evaluate(()=>{releaseReply(); return pendingReply;});
+    assert.equal((await state()).plays,played+1);
+
+    // Prefetch the next part but wait for the first player's ended event.
+    await page.evaluate(t=>{window.mode='two-parts'; return voice.announce('screen',t);}, turn);
+    await page.waitForFunction(()=>replies.at(-1).part === 1);
+    assert.equal((await state()).plays,played+2);
+    await page.evaluate(()=>clip.onended());
+    assert.equal((await state()).plays,played+3);
+    await page.evaluate(()=>clip.onended());
+    assert.ok(await page.getByRole('button',{name:'Dictate'}).isVisible());
+
+    // End the first clip while the next request is still pending, then interrupt.
+    await page.evaluate(t=>{
+      window.mode='hold-part';
+      window.releaseReply=null;
+      return voice.announce('screen',t);
+    }, turn);
+    await page.waitForFunction(()=>!!window.releaseReply);
+    assert.equal((await state()).plays,played+4);
+    await page.evaluate(()=>{window.waitingForClip=clip.onended();});
+    await button('Stop');
+    assert.ok(await page.evaluate(()=>replySignal.aborted));
+    await page.evaluate(()=>{releaseReply(); return waitingForClip;});
+    assert.equal((await state()).plays,played+4);
+    assert.ok(await page.getByRole('button',{name:'Dictate'}).isVisible());
+    const replies = await page.evaluate(()=>window.replies);
+    assert.deepEqual(replies.map(payload=>payload.part ?? 0),[0,0,0,0,1,0,1]);
+    for (const payload of replies) {
+      assert.deepEqual(payload.turn,turn);
+      assert.equal(payload.consent,true);
+      for (const key of ['verify_audio','text','status']) assert.ok(!(key in payload));
+    }
     assert.equal(await page.isChecked('.v-readback'),false);
     assert.deepEqual(errors,[]);
     console.log('Offline Chrome voice checks passed. Synthetic browser events only.');

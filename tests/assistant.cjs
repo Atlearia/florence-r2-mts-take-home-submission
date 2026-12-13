@@ -28,7 +28,7 @@ assert.equal(url.hostname, '127.0.0.1');
     await click('ask-send');
   };
   const enterAsk = async () => {
-    await click('notes');
+    await p.locator('.fc-toggle').click();
     await click('ask-record');
   };
   const command = async (text) => {
@@ -60,8 +60,30 @@ assert.equal(url.hostname, '127.0.0.1');
         return r.fulfill({ response: res, json });
       }
       if (route === '/api/understand') {
-        const { text, previous } = r.request().postDataJSON();
+        const { text, previous, channel, view, screen, outcome } = r.request().postDataJSON();
+        assert.equal(channel, 'text');
+        assert.ok(view.controls.length);
+        const propose = (tool, extra = {}) =>
+          r.fulfill({ json: {tool, pick:false, search:'', ai:'assisted', ...extra} });
+        if (outcome) {
+          const answer = outcome.feedback || (outcome.tool === 'ask'
+            ? 'Lookup result ' + outcome.decision
+            : 'Result in ' + screen);
+          return propose('reply', {answer, turn:{answer, question:text, audible:true}});
+        }
         plans.push({ text, previous });
+        if (text === question) {
+          const prompt = 'Which person did you have in mind?';
+          return propose('documents', {pick:true, prompt, turn:{question:text,answer:prompt,audible:true}});
+        }
+        if (text === 'the second one') return propose('documents', {person:view.choices[1]});
+        if (text.includes('Zoya')) return propose('documents', {person:'demo/012'});
+        if (text.includes('office visit')) return propose('documents', {search:'office visit'});
+        if (text.startsWith('Delete')) return propose('reply', {answer:'I haven’t changed any records.'});
+        if (text.startsWith('Add a note')) return propose('note', {value:'Packed a blue bag.'});
+        if (text === 'What can you do?') {
+          return r.fulfill({ json: {tool:'reply', pick:false, ai:'assisted', answer:'I can explain things and help you work with your notes.'} });
+        }
         if (text.includes('lost')) return r.fulfill({ status: 503, json: {} });
         const tool = text.includes('diary')
           ? 'calendar'
@@ -86,10 +108,11 @@ assert.equal(url.hostname, '127.0.0.1');
     await enterAsk();
     await shot('ask');
     await ask(question);
-    await response.filter({ hasText: 'Whose documents' }).waitFor();
+    await response.filter({ hasText: 'Which person did you have in mind?' }).waitFor();
     await shot('choose');
     assert.equal(await p.locator('.ask-people .row').count(), 3);
-    for (const forbidden of ['/api/ask', '/api/select', '/api/form-list', '/api/understand'])
+    assert.equal(plans[0].text, question);
+    for (const forbidden of ['/api/ask', '/api/select', '/api/form-list'])
       assert.ok(!calls.includes(forbidden), forbidden);
     await p.locator('.ask-people .row').filter({ hasText: 'Odel' }).click();
     await p.locator('.pdf-row').first().waitFor();
@@ -98,14 +121,18 @@ assert.equal(url.hostname, '127.0.0.1');
     await shot('documents');
     await home(p);
     await command(question);
-    await response.filter({ hasText: 'Whose documents' }).waitFor();
+    await p.locator('.fc-turn .ask-people').waitFor();
     const second = await button('assistant-person-1').innerText();
-    await ask('the second one');
-    await response.filter({ hasText: 'matching name' }).waitFor();
-    assert.equal(await button('assistant-person-0').innerText(), second);
+    await command('the second one');
+    await p.locator('.pdf-row').first().waitFor();
+    assert.ok((await p.locator('.identity').innerText()).includes(second.trim().split(' ')[0]));
+    await home(p);
+    await enterAsk();
     await ask('Show me the documents for Zoya');
-    await button('assistant-person-0').waitFor();
-    assert.match(await button('assistant-person-0').innerText(), /Zoya/);
+    await p.locator('.pdf-row').first().waitFor();
+    assert.match(await p.locator('.identity').innerText(), /Zoya/);
+    await home(p);
+    await enterAsk();
     await ask('Show me office visit forms');
     await p.locator('.pdf-row').first().waitFor();
     assert.equal(await p.inputValue('#pdf-query'), 'office visit');
@@ -113,21 +140,24 @@ assert.equal(url.hostname, '127.0.0.1');
     await enterAsk();
     await ask('Have a peek in my diary');
     await p.getByRole('heading', { name: /Calendar/ }).waitFor();
-    assert.equal(plans.length, 1);
+    await p.locator('#app > .fc .talk-reply').filter({hasText:/calendar/i}).waitFor();
+    assert.equal(plans.length, 6);
     await home(p);
     await enterAsk();
     await ask('What got lost?');
-    await response.filter({ hasText: 'AI routing was unavailable' }).waitFor();
-    assert.match(await response.innerText(), /couldn’t find/);
+    await response.filter({ hasText: 'conversation service' }).waitFor();
+    assert.equal(calls.includes('/api/ask'), false);
     await ask('malformed request');
-    await response.filter({ hasText: 'AI routing was unavailable' }).waitFor();
+    await response.filter({ hasText: 'unavailable' }).waitFor();
     await ask('What happened yesterday?');
     await p.fill('#ask-day', '2026-03-01');
     await click('assistant-day');
-    await response.filter({ hasText: 'couldn’t find' }).waitFor();
-    assert.match(await p.inputValue('#ask-text'), /2026-03-01/);
+    await p.locator('#ask-user').filter({hasText:'2026-03-01'}).waitFor();
+    await response.filter({ hasText: 'Lookup result abstain' }).waitFor();
+    assert.equal(await p.inputValue('#ask-text'), '');
+    assert.match(await p.locator('#ask-user').innerText(), /2026-03-01/);
     await ask('What can you do?');
-    await button('assistant-calendar').waitFor();
+    await response.filter({hasText:'I can explain things'}).waitFor();
     await ask('Delete all notes');
     await response.filter({ hasText: /haven’t/ }).waitFor();
     await ask('Add a note, Packed a blue bag.');

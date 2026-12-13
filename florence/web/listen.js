@@ -1,6 +1,6 @@
 // Keep the microphone local between utterances. Rotate idle recordings so
 // the start of the next phrase is retained without uploading a silent stream.
-export async function listenForTurns(request, { owner, begin, submit, activity, level, stop, valid }) {
+export async function listenForTurns(request, { owner, begin, submit, activity, level, stop, valid, status, dismissOffer }) {
   const options = await request('/api/voice', { action: 'options', consent: true }, owner);
   if (owner.aborted || !valid()) return;
   if (!options.enabled) throw Error();
@@ -70,8 +70,15 @@ export async function listenForTurns(request, { owner, begin, submit, activity, 
           signal,
         );
         if (!signal.aborted && !owner.aborted) await submit(data.text, signal);
-      } catch {
-        if (!signal.aborted) fail();
+      } catch (error) {
+        if (signal.aborted || owner.aborted || !valid()) return;
+        // A single undecodable clip should not end the conversation.
+        if (error.status === 422 || !parts.length) await submit('', signal);
+        else {
+          dismissOffer?.();
+          activity('listening');
+          status(error.status === 429 ? 'Voice is busy. Give it a moment.' : 'I missed that. Can you try once more?');
+        }
       }
     };
     clip.start();

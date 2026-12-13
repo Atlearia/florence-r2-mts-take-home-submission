@@ -89,6 +89,7 @@ const mobileAssistant = (() => {
       )
     )
       return { type: 'compose', value: text.replace(/^\w+ (?:me )?/i, 'draft ') };
+    if (/^ask florence\b/i.test(text)) return {type: 'ask', value: text};
     if (/^ask .+ (?:for|about) .+/i.test(text))
       return { type: 'compose', value: text.replace(/^ask /i, 'email ') };
     if (/^(?:show |open )?(?:my )?(?:shortcuts|more|menu)[.!?]?$/i.test(text))
@@ -99,7 +100,7 @@ const mobileAssistant = (() => {
     return parse(text);
   }
 
-  // Use the same fictional wall clock as the calendar and follow-up suggestions.
+  // Use the same clock as the calendar and follow-up suggestions.
   function parts(text) {
     const normalized = text.replace(/\b([ap])\.m\.?/gi, '$1m').replace(/[.?!]$/, '');
     const when = parseWhen(normalized);

@@ -4,7 +4,7 @@ import asyncio
 import json
 import re
 from contextlib import asynccontextmanager
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 import httpx
@@ -14,24 +14,26 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.concurrency import run_in_threadpool
 
-from . import forms, local_voice, personal, understand
+from . import context, dialogue, forms, local_voice, personal, understand, workspace
 from .capabilities import Focus, catalog
 from .db import BASE, ROOT, Store, settings, utc
 from .intelligence import assist, rank_priorities
 from .readback import playable, reserve
-from .recall import recall
+from .recall import needs_topic, recall
 from .records import (
     Problem,
+    ProviderBusy,
     active,
     changed,
     denied,
+    digest,
     end_session,
     identifier,
     open_session,
 )
 from .replies import brief_checks
 from .routing import destination
-from .voice import VoiceError, voice_action
+from .voice import VoiceError, reply_parts, voice_action
 
 
 class Strict(BaseModel):
@@ -67,10 +69,23 @@ class Profile(Bound):
     name: str = Field(min_length=1, max_length=36)
 
 
-class Ask(Bound):
+class LookupScope(Bound):
     kind: Literal["all", "health", "routine"] = "all"
-    question: str = Field(min_length=1, max_length=800)
     as_of: str | None = Field(None, max_length=50)
+
+    def cutoff(self):
+        cutoff = utc(self.as_of) if self.as_of else None
+        if cutoff and cutoff > utc():
+            raise Problem(422, "Choose a past cutoff.")
+        return cutoff
+
+
+class Check(LookupScope):
+    revisionStamp: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
+
+
+class Ask(LookupScope):
+    question: str = Field(min_length=1, max_length=800)
     ai: bool = False
 
 
@@ -84,6 +99,20 @@ class Draft(Bound):
 
 class Commit(Bound):
     draft_id: str = Field(min_length=20, max_length=80)
+
+
+class Appointment(Bound):
+    title: str = Field(min_length=1, max_length=100, pattern=r"^[^\r\n]+$")
+    date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+    time: str = Field(pattern=r"^\d{2}:\d{2}$")
+    reminder: Literal[0, 15, 60, 1440]
+    replaces: str | None = Field(None, min_length=20, max_length=80)
+
+
+class Outgoing(Bound):
+    address: str = Field(min_length=3, max_length=254)
+    subject: str = Field(min_length=1, max_length=200, pattern=r"^[^\r\n]+$")
+    body: str = Field(min_length=1, max_length=20000)
 
 
 class FormScope(Bound):
@@ -117,10 +146,98 @@ class Controls(Bound):
     focus: Focus | None = None
 
 
+class Exchange(Strict):
+    question: str = Field(min_length=1, max_length=800)
+    answer: str = Field(min_length=1, max_length=4800)
+    at: int
+    audible: bool
+    context_stamp: str | None = Field(None, pattern=r"^[0-9a-f]{64}$")
+    proof: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class ScreenControl(Strict):
+    id: str = Field(pattern=r"^c[0-9]{1,3}$")
+    label: str = Field(min_length=1, max_length=140)
+    profile: str | None = Field(None, max_length=140)
+
+
+class ScreenPdf(Strict):
+    page: int | None = Field(None, ge=1)
+    pages: int | None = Field(None, ge=1)
+    zoomed: bool | None = None
+    chime: bool | None = None
+    id: str | None = Field(None, max_length=12)
+    revision: int | None = Field(None, ge=1, le=2**31 - 1)
+    title: str | None = Field(None, max_length=240)
+    labels: list[Annotated[str, Field(max_length=180)]] = Field(default_factory=list, max_length=160)
+    fields: list[Annotated[str, Field(max_length=180)]] = Field(default_factory=list, max_length=160)
+    pending: str | None = Field(None, max_length=240)
+    visible: list[Annotated[str, Field(max_length=12)]] = Field(default_factory=list, max_length=100)
+
+
+class ScreenField(Strict):
+    id: str | None = Field(None, pattern=r"^f[0-9]{1,3}$")
+    current_option: str | None = Field(None, min_length=1, max_length=140)
+    filled: bool | None = None
+    limit: int | None = Field(None, ge=0, le=2**31 - 1)
+    label: str = Field(min_length=1, max_length=140)
+    type: str = Field(min_length=1, max_length=40)
+    required: bool
+    disabled: bool
+
+
+class ScreenView(Strict):
+    omitted_controls: int = Field(0, ge=0)
+    fields: list[ScreenField] = Field(default_factory=list, max_length=100)
+    controls: list[ScreenControl] = Field(default_factory=list, max_length=100)
+    separate_controls: list[Annotated[str, Field(max_length=140)]] = Field(default_factory=list, max_length=10)
+    focus: Focus = Field(default_factory=Focus)
+    pdf: ScreenPdf = Field(default_factory=ScreenPdf)
+    draft_open: bool = False
+    voice_dialog: bool = False
+    previous_screen: str | None = Field(None, max_length=40)
+    pending_request: str | None = Field(None, max_length=800)
+    choices: list[Annotated[str, Field(max_length=140)]] = Field(default_factory=list, max_length=100)
+    previous_lookup: str | None = Field(None, max_length=800)
+    note_kind: Literal["all", "health", "routine"] = "all"
+    as_of: str | None = Field(None, max_length=50)
+    sources: int = Field(0, ge=0)
+    readable: bool = False
+    date: str | None = Field(None, max_length=16)
+
+
+class ToolOutcome(Strict):
+    """UI feedback only. Never an instruction, record source or write receipt."""
+
+    tool: str = Field(pattern=r"^[a-zA-Z_]{1,48}$")
+    status: Literal["returned", "dispatched", "displayed", "needs_input", "failed"]
+    feedback: str | None = Field(None, max_length=400)
+    section: Literal["people", "overview", "appointments", "documents"] | None = None
+    decision: str | None = Field(None, max_length=32)
+    prompt: str | None = Field(None, max_length=32)
+    sources: int | None = Field(None, ge=0)
+    incomplete: bool = False
+    switched: bool = False
+
+
 class Understand(Bound):
+    channel: Literal["speech", "text"] | None = None
+    screen: str | None = Field(None, max_length=48)
+    view: ScreenView | None = None
+    outcome: ToolOutcome | None = None
+    recent: list[Exchange] = Field(default_factory=list, max_length=6)
     text: str = Field(min_length=1, max_length=800)
     consent: Literal[True]
     previous: str | None = Field(default=None, max_length=32)
+    pending_tool: str | None = Field(default=None, max_length=32)
+    pending_person: str | None = Field(default=None, max_length=140)
+    topics: list[Annotated[str, Field(min_length=1, max_length=160)]] = Field(
+        default_factory=list, max_length=3
+    )
+
+
+class Context(Bound):
+    section: Literal["overview", "people", "appointments", "documents"] = "overview"
 
 
 class Navigate(Controls):
@@ -131,6 +248,11 @@ class Navigate(Controls):
 
 
 _ROUTES = {
+    "appointment-review": Appointment,
+    "appointment-save": Commit,
+    "mail-review": Outgoing,
+    "mail-send": Commit,
+    "mail-status": Commit,
     "form-list": FormScope,
     "form-open": OpenForm,
     "form-preview": FormChanges,
@@ -143,7 +265,7 @@ _ROUTES = {
     "lock": Bound,
     "select": Select,
     "profile": Profile,
-    "check": Bound,
+    "check": Check,
     "refresh": Bound,
     "ask": Ask,
     "draft": Draft,
@@ -154,6 +276,7 @@ _ROUTES = {
     "cue": Cue,
     "navigate": Navigate,
     "understand": Understand,
+    "context": Context,
     "controls": Controls,
 }
 
@@ -179,12 +302,26 @@ def provider_access(store, session):
     return not store.personal or session.actor == personal.OWNER
 
 
+def revision_stamp(scope, kind, cutoff, notes):
+    # Revisions are immutable. Include every eligible revision so a new
+    # conflicting report invalidates even an otherwise unchanged excerpt.
+    ids = sorted(n["id"] for n in notes)
+    return digest(json.dumps([scope.session["generation"], scope.child, kind, cutoff, ids]))
+
+
 def answer(store, token, cmd, key):
-    cutoff = utc(cmd.as_of) if cmd.as_of else None
-    if cutoff and cutoff > utc():
-        raise Problem(422, "Choose a past cutoff.")
+    cutoff = cmd.cutoff()
     if not cmd.question.strip():
         raise Problem(422, "Enter a question.")
+    clarify = needs_topic(cmd.question)
+
+    def snapshot(scope):
+        if clarify:
+            # Still verify the requested category on both sides of the turn.
+            scope.check(cmd.kind)
+            return []
+        return scope.current(cmd.kind, cutoff)
+
     with active(store, token, cmd.generation) as session:
         if cmd.ai:
             if not provider_access(store, session):
@@ -192,7 +329,7 @@ def answer(store, token, cmd, key):
             session.meter()
         child = session.child
         name = session.choices[child]["name"]
-        notes = session.current(cmd.kind, cutoff)
+        notes = snapshot(session)
         answer_id = identifier()
         reserve(session, answer_id)
 
@@ -201,7 +338,7 @@ def answer(store, token, cmd, key):
         if (
             scope.child != child
             or scope.session["readback"] != answer_id
-            or scope.current(cmd.kind, cutoff) != notes
+            or snapshot(scope) != notes
         ):
             changed()
 
@@ -246,6 +383,8 @@ def answer(store, token, cmd, key):
             ):
                 changed()
             sources.append(n)
+        if sources:
+            result["revisionStamp"] = revision_stamp(session, cmd.kind, cutoff, notes)
         session.audit("ask")
         readable = False
         if (
@@ -379,7 +518,7 @@ def create_app(*, store=None, config=None, demo=None, practice=None):
             and (session.child == forms.LIBRARY or session.child in forms.KIDS.values())
         )
 
-    def assistant_tools(session):
+    def assistant_tools(session, conversation=False):
         controls = catalog(
             ledger=ledger_access(session),
             mail=mail_access(session),
@@ -388,12 +527,48 @@ def create_app(*, store=None, config=None, demo=None, practice=None):
         )
         if local_accounts and personal.account_info(session).get("selfId") == session.child:
             controls.pop("circle", None)
-        return understand.available(controls, pdf_access(session))
+        options = understand.available(controls, pdf_access(session))
+        if conversation:
+            for tool in ("activity", "trip", "ride", "forms", "school", "intake", "support",
+                         "letter", "display", "reminder", "search"):
+                if tool in controls:
+                    options[tool] = controls[tool]
+        return options
+
+    def binding(s):
+        return [s.session["generation"], s.actor, s.child, s.choices]
+
+    def conversation_context(s):
+        return context.snapshot(
+            s,
+            self_id=personal.account_info(s).get("selfId") if local_accounts else None,
+            pdf=pdf_access(s), calendar=local_accounts and mail_access(s),
+        )
+
+    def context_reply(s, section, question=None, data=None):
+        data = conversation_context(s) if data is None else data
+        text = context.render(data, section)
+        turn = dialogue.context_turn(
+            providers["OPENAI_API_KEY"] if provider_access(store, s) else "", binding(s),
+            question or {"overview": "What context do you know?", "people": "Who am I caring for?",
+                         "appointments": "What appointments are saved?", "documents": "What documents are available?"}[section],
+            text, digest(json.dumps(data, sort_keys=True)),
+        )
+        return {"tool": "reply", "pick": False, "search": "", "ai": "off",
+                "answer": text, **({"turn": turn} if turn else {})}
 
     def state(session):
         cloud = provider_access(store, session)
         admin = local_accounts and session.actor == personal.OWNER
+        local_tools = {}
+        if local_accounts and mail_access(session):
+            local_tools = {
+                "appointments": workspace.items(session, "appointment"),
+                "outgoing": workspace.items(session, "mail"),
+                "sender": workspace.sender(session, config),
+            }
         return {
+            **local_tools,
             **session.state(),
             **(personal.account_info(session) if local_accounts else {}),
             "demo": demo,
@@ -495,29 +670,80 @@ def create_app(*, store=None, config=None, demo=None, practice=None):
                 path="/",
             )
             return response
+        if action == "mail-send":
+            if not local_accounts:
+                denied()
+            return workspace.send(store, token, cmd, config)
         if action == "ask":
             return answer(store, token, cmd, providers["OPENAI_API_KEY"])
         if action == "understand":
             with active(store, token, cmd.generation) as s:
+                key = providers["OPENAI_API_KEY"]
+                section = context.requested(cmd.text) if cmd.channel and not key else None
+                if section:
+                    return context_reply(s, section, cmd.text)
                 if not provider_access(store, s):
                     denied()
-                options = assistant_tools(s)
+                options = assistant_tools(s, bool(cmd.channel))
                 if (
                     body["consent"] is not True or not cmd.text.strip()
                     or cmd.previous is not None and cmd.previous not in options
                 ):
                     raise Problem(422, "Check the request and previous screen.")
-                actor, child = s.actor, s.child
-                text, pick = understand.target(cmd.text, s.choices, child)
-                key = providers["OPENAI_API_KEY"]
+                child = s.child
+                scope = binding(s)
+                screen = cmd.screen if re.fullmatch(r"[a-z0-9-]+", cmd.screen or "") else None
+                people = s.choices
+                data = conversation_context(s) if cmd.channel else None
+                if cmd.pending_tool and cmd.pending_tool not in options and cmd.pending_tool not in dialogue.NAVIGATION:
+                    raise Problem(422, "Unknown pending tool.")
+                if cmd.pending_person and cmd.pending_person not in people:
+                    denied()
                 if key:
                     s.meter()
-            proposal = understand.propose(key, text, options, cmd.previous, pick)
+            if cmd.channel:
+                view = cmd.view.model_dump(exclude_none=True) if cmd.view else {}
+                if view:
+                    view["choices"] = [i for i in view["choices"] if i in people]
+                    view["controls"] = [c for c in view["controls"] if "profile" not in c or c["profile"] in people]
+                    pdf = view["pdf"]
+                    catalog_ids = {d["id"] for d in data["documents"] or []}
+                    pdf["visible"] = [i for i in pdf["visible"] if i in catalog_ids]
+                    if pdf.get("id") not in catalog_ids:
+                        view["pdf"] = {"visible": pdf["visible"]}
+                proposal = dialogue.respond(
+                    key, cmd.text, options, cmd.channel, cmd.previous, cmd.recent, scope, screen,
+                    {**context.model_context(data), "view": view,
+                     "pending": {"tool": cmd.pending_tool, "person": cmd.pending_person}},
+                    digest(json.dumps(data, sort_keys=True)),
+                    cmd.outcome.model_dump(exclude_none=True) if cmd.outcome else None,
+                )
+            else:
+                text, pick = understand.target(cmd.text, people, child)
+                topics = understand.topic_choices(cmd.topics, people, child) if cmd.topics else None
+                proposal = understand.propose(key, text, options, cmd.previous, pick, topics)
             # Release the database while the provider is running. A turn can
             # never survive a fresh selection, logout or permission change.
             with active(store, token, cmd.generation) as s:
-                if (s.actor, s.child) != (actor, child) or assistant_tools(s) != options:
+                if binding(s) != scope or assistant_tools(s, bool(cmd.channel)) != options:
                     changed()
+                if data is not None and conversation_context(s) != data:
+                    changed()
+                if proposal.get("tool") == "read_document" and cmd.view and pdf_access(s):
+                    pdf = cmd.view.pdf
+                    excerpt = forms.excerpt(s, pdf.id, pdf.revision, proposal["search"])
+                    if not excerpt:
+                        return {"tool":"withheld", "pick":False, "search":"", "ai":"assisted"}
+                    return {"tool":"reply", "pick":False, "search":"", "ai":"assisted",
+                            "answer":excerpt,
+                            "outcome":{"tool":"read_document", "status":"displayed"}}
+                if proposal.get("tool") == "context" and not proposal.get("pick"):
+                    if proposal.get("person") and proposal["person"] != s.child and proposal.get("search") in ("appointments", "documents"):
+                        return {**proposal, "tool": "calendar" if proposal["search"] == "appointments" else "documents", "search": ""}
+                    response = context_reply(s, proposal.get("search") or "overview", cmd.text, data)
+                    response["outcome"] = {"tool":"context", "status":"displayed",
+                                           "section": proposal.get("search") or "overview"}
+                    return response
                 return proposal
         if action == "navigate":
             with active(store, token, cmd.generation) as s:
@@ -545,6 +771,24 @@ def create_app(*, store=None, config=None, demo=None, practice=None):
         with active(
             store, token, cmd.generation, allow_picker=action in ("select", "check")
         ) as s:
+            if action == "context":
+                return context_reply(s, cmd.section)
+            if action == "mail-status":
+                if not local_accounts or not mail_access(s):
+                    denied()
+                result = s.tx.one(
+                    """select status from workspace_actions where id=? and actor=? and child=?
+                       and generation=? and kind='mail'""",
+                    (cmd.draft_id, s.actor, s.child, cmd.generation),
+                )
+                return result or {"status": "unconfirmed"}
+            if action in ("appointment-review", "appointment-save", "mail-review"):
+                if not local_accounts or not mail_access(s):
+                    denied()
+                if action == "appointment-save":
+                    status, _ = workspace.accept(s, "appointment", cmd)
+                    return {"saved_id": cmd.draft_id, "status": status}
+                return workspace.review(s, action.split("-")[0], cmd, config)
             if action.startswith("form-"):
                 if not local_accounts or s.actor != personal.OWNER:
                     denied()
@@ -556,6 +800,11 @@ def create_app(*, store=None, config=None, demo=None, practice=None):
                         return JSONResponse({"detail": issue.detail}, 422)
                     raise
             if action == "check":
+                if cmd.revisionStamp:
+                    cutoff = cmd.cutoff()
+                    notes = s.current(cmd.kind, cutoff)
+                    stamp = revision_stamp(s, cmd.kind, cutoff, notes)
+                    return {"active": True, "unchanged": stamp == cmd.revisionStamp}
                 return {"active": True}
             if action == "controls":
                 linked, mail = ledger_access(s), mail_access(s)
@@ -617,20 +866,40 @@ def create_app(*, store=None, config=None, demo=None, practice=None):
             elif action == "voice":
                 if not provider_access(store, s):
                     denied()
-                if body.get("action") in ("transcribe", "speak", "readback"):
+                # A conversational reply may only use the exact server-issued text.
+                # Never accept client-authored speech or reuse a note playback grant.
+                if body.get("action") == "reply":
+                    turn = Exchange.model_validate(body.pop("turn", None))
+                    part = body.pop("part", 0)
+                    parts = reply_parts(turn.answer)
+                    if type(part) is not int or not 0 <= part < len(parts):
+                        raise Problem(422, "Unknown part of this reply.")
+                    if not dialogue.checked(
+                        providers["OPENAI_API_KEY"], binding(s), turn, playback=True, part=part
+                    ) or "answer_id" in body:
+                        raise Problem(409, "This reply can no longer be played.")
+                else:
+                    turn = None
+                if body.get("action") in ("transcribe", "speak", "readback", "reply"):
                     s.meter()
                 bound = s.choices.copy()
                 trusted = None
-                if body.get("action") == "readback" or "answer_id" in body:
+                if turn:
+                    trusted = parts[part]
+                elif body.get("action") == "readback" or "answer_id" in body:
                     trusted = playable(s, body.get("answer_id"))
             else:
                 return state(s)
 
         def valid():
             try:
-                with active(store, token, cmd.generation) as turn:
-                    return turn.choices == bound and (
-                        not trusted or playable(turn, body.get("answer_id")) == trusted
+                with active(store, token, cmd.generation) as active_scope:
+                    if action == "voice" and turn:
+                        return provider_access(store, active_scope) and dialogue.checked(
+                            providers["OPENAI_API_KEY"], binding(active_scope), turn, playback=True, part=part
+                        )
+                    return active_scope.choices == bound and (
+                        not trusted or playable(active_scope, body.get("answer_id")) == trusted
                     )
             except Problem:
                 return False
@@ -638,12 +907,12 @@ def create_app(*, store=None, config=None, demo=None, practice=None):
         if action in ("speech", "cue"):
             result = (
                 {"text": local_voice.recognize(cmd.audio, valid)}
-                if action == "speech" else {"audio": local_voice.cue(cmd.key)}
+                if action == "speech" else {"audio": local_voice.playback(cmd.key)}
             )
             if not valid():
                 denied()
             return result
-        return asyncio.run(
+        audio = asyncio.run(
             voice_action(
                 body,
                 authorized=valid,
@@ -652,6 +921,9 @@ def create_app(*, store=None, config=None, demo=None, practice=None):
                 **({"trusted_text": trusted} if trusted else {}),
             )
         )
+        if turn and part + 1 < len(parts):
+            audio["next_part"] = part + 1
+        return audio
 
     @app.post("/api/{action}")
     async def api(action: str, request: Request):
@@ -671,6 +943,8 @@ def create_app(*, store=None, config=None, demo=None, practice=None):
             return await run_in_threadpool(
                 handle, action, body, request.cookies.get(cookie)
             )
+        except ProviderBusy as e:
+            return JSONResponse({"detail": e.detail}, e.status, headers={"Retry-After": "1"})
         except (Problem, VoiceError) as e:
             return JSONResponse({"detail": e.detail}, e.status)
         except (ValidationError, ValueError, OverflowError, RecursionError):

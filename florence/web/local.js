@@ -1,5 +1,5 @@
 // The local server receives only a bounded utterance, never the idle stream.
-export async function listenLocal(request, { owner, begin, submit, activity, level, status, stop, valid, retry }) {
+export async function listenLocal(request, { owner, begin, submit, activity, level, stop, valid }) {
   const context = new AudioContext({ sampleRate: 16000 });
   const timer = setTimeout(() => stop('Microphone timed out. Tap to retry.'), 20000);
   owner.addEventListener(
@@ -42,17 +42,9 @@ export async function listenLocal(request, { owner, begin, submit, activity, lev
         binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
       const data = await request('/api/speech', { audio: btoa(binary) }, turn);
       if (turn.aborted || owner.aborted || !valid()) return;
-      if (data.text) await submit(data.text, turn);
-      else {
-        activity('listening');
-        status('I missed that. Try again.');
-        await retry(turn);
-      }
+      await submit(data.text, turn);
     } catch {
-      if (!turn.aborted && !owner.aborted) {
-        activity('listening');
-        status('Could not hear that. Please try again.');
-      }
+      if (!turn.aborted && !owner.aborted && valid()) await submit('', turn);
     }
   }
   node.onprocessorerror = () => stop('Microphone interrupted. Tap to retry.');
@@ -70,7 +62,10 @@ export async function listenLocal(request, { owner, begin, submit, activity, lev
     level(Math.sqrt(energy) / 32768);
     quiet = loud ? 0 : quiet + 1;
     if (frames.length >= 1500) return stop('Long clip discarded. Try a shorter phrase.');
-    if (quiet < 45) return;
+    // The first words can be a lead-in ("All right. ... Anything new?").
+    // Allow a longer pause there. Keep the quicker handoff after a full phrase.
+    const shortStart = frames.length - quiet < 75;
+    if (quiet < (shortStart ? 63 : 45)) return;
     const samples = new Int16Array(frames.length * 320);
     frames.forEach((frame, i) => samples.set(frame, i * 320));
     frames.length = 0;

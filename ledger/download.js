@@ -1,5 +1,5 @@
 // Local exports. The caller passes just the reviewed document, never the source record.
-const { downloadDocument, downloadEmail, isDocumentAddress, documentBase64 } = (() => {
+const { downloadDocument, downloadEmail, downloadDraft, isDocumentAddress, documentBase64 } = (() => {
   const mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
   const fileName = 'florence-document.docx';
   const encode = new TextEncoder();
@@ -146,7 +146,7 @@ const { downloadDocument, downloadEmail, isDocumentAddress, documentBase64 } = (
       mailbox.test(address)
     );
   }
-  function eml({ from, dateISO, address, subject, body }, attachment) {
+  function eml({ from, dateISO, address, subject, body }, attachment, draft = false) {
     if (
       !isDocumentAddress(address) ||
       !subject.trim() ||
@@ -191,6 +191,9 @@ const { downloadDocument, downloadEmail, isDocumentAddress, documentBase64 } = (
       '',
       base64(encode.encode(body.replace(/\r\n?|\n/g, '\r\n'))),
     ];
+    if (draft)
+      return ['X-Unsent: 1', headers[1], 'Date: ' + new Date().toUTCString(),
+        'Subject: ' + header, 'MIME-Version: 1.0', ...textPart, ''].join('\r\n');
     if (gmail && attachment === null) return [...headers, ...textPart, ''].join('\r\n');
     const boundary = gmail ? 'Florence-message' : 'Florence-local';
     return [
@@ -226,6 +229,8 @@ const { downloadDocument, downloadEmail, isDocumentAddress, documentBase64 } = (
     isDocumentAddress,
     documentBase64: (form) => base64(docx(form), ''),
     downloadDocument: (form) => download(fileName, mime, () => docx(form)),
+    downloadDraft: message =>
+      download('florence-draft.eml', 'message/rfc822', () => eml(message, null, true)),
     downloadEmail: (message, form) =>
       download(message?.from ? 'florence-message.eml' : 'florence-local.eml', 'message/rfc822', () =>
         eml(message, form),

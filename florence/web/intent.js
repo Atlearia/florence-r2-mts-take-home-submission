@@ -63,6 +63,15 @@ export function recipient(text, scope) {
   return references(words(text), scope).choice;
 }
 
+// An inventory question doesn't select anyone or read another person's notes.
+export function contextRequest(text) {
+  const value = words(text);
+  if (/\b(?:who (?:am i (?:caring|caregiving) for|do i (?:care for|look after))|who (?:are|is) (?:my|the) (?:care recipients?|children|kids|patients)|(?:which|what) (?:people|care recipients|profiles|children) (?:do (?:i|you) have|can you see))\b(?: here| in (?:this|the) app)?$/.test(value)) return 'people';
+  if (/\b(?:what (?:context|information|info|data|records|notes) (?:do you (?:know|have)|can you (?:see|access|read))|what do you (?:know about me|know about (?:this|the) (?:app|workspace)|have access to)|what can you (?:see|access|read)|what (?:context|information) (?:were you given|are you given))\b/.test(value) &&
+      !/\b(?:about|for) (?!me\b|this profile\b|this app\b|the app\b|this workspace\b|the workspace\b)/.test(value)) return 'overview';
+  return null;
+}
+
 const screens = [
   [
     'documents',

@@ -13,6 +13,25 @@
 .profile-name svg {
   color: var(--red);
 }
+.caption-switch {
+  display: flex;
+  flex: none;
+  width: 48px;
+  padding: 4px;
+  border-radius: 20px;
+  background: var(--dim);
+}
+.caption-switch::after {
+  content: '';
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: white;
+}
+[aria-checked='true'] .caption-switch {
+  justify-content: flex-end;
+  background: var(--green);
+}
 [data-do='sign-out'] {
   width: 100%;
   margin-top: 24px;

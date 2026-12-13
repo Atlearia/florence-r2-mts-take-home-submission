@@ -86,6 +86,7 @@ const correspondence = (() => {
     const choices = (d?.choices || [])
       .map(({ address }, i) => link('mail-choice-' + i, address, 'Mail'))
       .join('');
+    if (window.careWorkspace) return choices ? '<div class="fc-contact">' + choices + '</div>' : '';
     return (
       '<div class="fc-contact">' +
       (d ? '<p>' + esc(d.label) + '</p>' : '') +

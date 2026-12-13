@@ -145,8 +145,21 @@ _BROAD = re.compile(r"\b(?:all|everything|every|list|each)\b")
 # Only strip conversation framing in a question. In particular "like" can
 # ask about a preference, and "up" can be part of an event such as pickup.
 _PAUSE = re.compile(r"\b(?:uh+|um+|erm+|hmm+)\b,?|,\s*like\s*,")
+# Match the whole opening turn. A topic, date or qualifier after "anything
+# new" is part of a real question and must survive the usual evidence checks.
+_OPEN_UPDATE = re.compile(
+    r"(?:(?:all ?right|ok(?:ay)?|so|well|hey|hi|hello|florence|please|just|and|"
+    r"actually|i mean) )*"
+    r"(?:(?:is there |are there |do (?:we|i|you) have |have there been |got )?"
+    r"(?:anything(?: new| different| changed| to report| else)?|any (?:updates?|news|changes?))|"
+    r"what(?:'?s| is) (?:up|new|going on|changed|been happening|the latest)|"
+    r"what (?:has )?(?:changed|happened)|has anything changed|what did i miss|"
+    r"(?:about|on) what|what about|"
+    r"updates?|what else|tell me more|keep going)"
+    r"(?: lately| recently| for me)?(?: please| thanks| thank you)?"
+)
 _INTRO = re.compile(
-    r"^(?:(?:hey|hi|okay|ok|so|florence|please|actually)\b[ ,!]+)*"
+    r"^(?:(?:hey|hi|okay|ok|so|florence|please|actually|hold on|wait)\b[ ,!]+)*"
     r"(?:(?:can|could|would|will) you[ ,]+(?:please[ ,]+)?(?:just )?)?"
     r"(?:i(?:'d like| want| need) to (?:know |see |find out )?|"
     r"i(?:'m| am) (?:wondering |looking for )|"
@@ -224,10 +237,32 @@ def _normalize(text):
     return re.sub(r"\b(pick|drop|hand)[ -](up|off)\b", r"\1\2", text)
 
 
+def needs_topic(text):
+    """A standalone update needs a subject before any note search."""
+    words = _PAUSE.sub(" ", _normalize(text))
+    return bool(_OPEN_UPDATE.fullmatch(re.sub(r"[\s,.!?]+", " ", words).strip()))
+
+
 def _question(text):
     text = " ".join(_PAUSE.sub(" ", text).strip(" ,").split())
     text = _INTRO.sub("", text).strip(" ,")
     text = re.sub(r"\bthis care recipient\b", "child", text)
+    # Preserve the topic and all time constraints. Replace only a question
+    # frame, never the same words in a source or a quoted observation.
+    text = re.sub(r"^what(?:'s| is| was) (?:the deal|going on) with ", "what ", text)
+    text = re.sub(
+        r"^(?:did|has) (?:anyone|anybody) (?:notice|noticed|report|reported|see|seen) ",
+        "did ",
+        text,
+    )
+    text = re.sub(
+        r"^what (?:was it that )?got (?:him|her|them) to (?=(?:settle|calm)\b)",
+        "what helped ",
+        text,
+    )
+    if re.match(r"^when did (?:he|she|they|we) (?:actually )?go to ", text):
+        text = re.sub(r"\b(?:actually )?go to ", "visit ", text, count=1)
+        text = re.sub(r" again[?.!]*$", "", text)
     text = re.sub(
         r"\b(?:what(?:'s)?|anything) (?:is |was )?written (?:in|about)\b", "what", text
     )
@@ -269,7 +304,7 @@ def safe_snippet(text: str) -> bool:
 
 def can_suggest(question: str) -> bool:
     """No semantic fallback for exhaustive, temporal or sensitive requests."""
-    if not safe_snippet(question):
+    if not safe_snippet(question) or needs_topic(question):
         return False
     q = _question(_normalize(question))
     return (
@@ -625,6 +660,8 @@ def recall(
     query = _question(original)
     if not original or _UNTRUSTED.search(original) or _UNTRUSTED.search(query):
         return _result("abstain", "Ask a record question for the selected child.")
+    if needs_topic(original):
+        return _clarification("topic")
     name = current[0].get("child_name") if current else None
     if priorities.requested(query, _normalize(name) if name else None):
         return _briefing(current, rank)

@@ -1,4 +1,5 @@
 // The database owns PDF bytes. Only the visible form has an editable working copy.
+import { cleanTurn } from './voice-ui.js';
 import { formCommand } from './form-commands.js';
 import { inkChange, inkExcerpt, alignInk } from './pdf-ink.js';
 
@@ -42,14 +43,16 @@ function comparison(label, before, after) {
   );
 }
 
-export function createPdfForms({ api, member, library, onExit }) {
-  const listTitle = library ? 'All Documents' : 'PDF forms';
+export function createPdfForms({ api, member, library, onExit, people, openPerson }) {
+  const listTitle = library ? 'All Documents' : 'Documents';
+  let choosingEdit = false;
   let forms = [],
     source,
     fields,
     selected = null,
     preview,
     review,
+    painting,
     timer,
     pending,
     audio;
@@ -61,7 +64,7 @@ export function createPdfForms({ api, member, library, onExit }) {
     sound = true,
     stale = false;
   let pageNo = 1,
-    filterGroup = 'all',
+    returnPoint,
     changeIndex = 0,
     ink = null;
   const isHospital = () => source?.template === 'hospital';
@@ -158,12 +161,14 @@ export function createPdfForms({ api, member, library, onExit }) {
     const undo = $('[data-do="pdf-reset"]');
     if (undo) undo.hidden = selected === null || fields[selected] === source.fields[selected];
   }
-  function browse(search = '') {
+  function browse(search = '', signal) {
+    if (closed || signal?.aborted || uncertain || (source && changed().length)) return;
+    choosingEdit = false;
     query = search.trim().slice(0, 80);
-    filterGroup = 'all';
-    return list();
+    returnPoint = null;
+    return list(signal);
   }
-  async function list() {
+  async function list(signal) {
     cancelPending();
     source = fields = review = preview = ink = null;
     selected = null;
@@ -172,30 +177,27 @@ export function createPdfForms({ api, member, library, onExit }) {
     forms = [];
     go('pdf-list', true);
     const owner = (pending = new AbortController());
+    const combined = signal ? AbortSignal.any([owner.signal, signal]) : owner.signal;
+    const start = generation;
     try {
-      const data = await call('list', {}, owner.signal);
-      if (owner.signal.aborted || closed || page !== 'pdf-list') return;
+      const data = await call('list', {}, combined);
+      if (combined.aborted || closed || page !== 'pdf-list' || start !== generation) return;
       forms = data.forms;
-      const choices = $('#pdf-groups');
-      const hospitals = forms.filter((f) => f.hospital).length;
-      if (hospitals) {
-        choices.hidden = false;
-        choices.innerHTML = [
-          ['all', 'All', forms.length],
-          ['hospital', 'Hospital', hospitals],
-          ['sample', 'Samples', forms.length - hospitals],
-        ]
-          .map(([key, label, count]) =>
-            btn('pdf-group-' + key, esc(label) + ' <span>' + count + '</span>', 'pdf-group'),
-          )
-          .join('');
-      } else filterGroup = 'all';
       filter();
+      if (returnPoint) {
+        const button = document.querySelector('[data-do="pdf-open-' + returnPoint.id + '"]');
+        const group = button?.closest('details');
+        if (group) group.open = true;
+        scrollContainer().scrollTop = returnPoint.y;
+        button?.focus({ preventScroll: true });
+        returnPoint = null;
+      }
       status(forms.length ? '' : 'No documents assigned.');
       return true;
     } catch (e) {
-      if (!closed && !owner.signal.aborted) {
-        fail(e);
+      if (!closed && !owner.signal.aborted && start === generation) {
+        if (combined.aborted) status('Loading stopped.');
+        else fail(e);
         const retry = $('[data-do="pdf-list"]');
         if (retry) retry.hidden = false;
       }
@@ -205,54 +207,47 @@ export function createPdfForms({ api, member, library, onExit }) {
     const host = $('#pdf-results');
     if (!host) return;
     const terms = query.toLowerCase().trim().split(/\s+/);
-    $$('.pdf-group').forEach((b) =>
-      b.setAttribute('aria-pressed', String(b.dataset.do === 'pdf-group-' + filterGroup)),
-    );
-    const matches = forms
-      .filter((f) => {
-        if (filterGroup !== 'all' && (filterGroup === 'hospital') !== !!f.hospital) return false;
-        const text = [f.id, f.originalId, f.name, f.title, f.focus, f.template, f.hospital]
-          .join(' ').toLowerCase();
-        return terms.every(term => text.includes(term));
-      })
-      .sort((a, b) => Number(!!b.hospital) - Number(!!a.hospital));
-    $('#pdf-count').textContent = matches.length + ' of ' + forms.length;
-    host.innerHTML =
-      matches
-        .map((f) =>
-          btn(
-            'pdf-open-' + f.id,
-            '<span class="pdf-tab">' +
-              icon('FileText', 24) +
-              '</span><span><small>' +
-              esc(f.id) +
-              ' · Rev ' +
-              f.revision +
-              '</small><strong>' +
-              esc(f.hospital ? f.title : f.name) +
-              '</strong><span>' +
-              esc(f.hospital || f.title) +
-              '</span><small>' +
-              esc(
-                f.hospital ? (f.revision === 1 ? 'Original blank PDF' : 'Fictional copy') : f.focus,
-              ) +
-              '</small></span>' +
-              icon('ChevronRight', 18),
-            f.hospital ? 'pdf-row pdf-hospital' : 'pdf-row',
-          ),
-        )
-        .join('') || '<p class="empty-list">No matching documents.</p>';
+    const matches = forms.filter(f => {
+      const text = [f.id, f.originalId, f.name, f.title, f.focus, f.template, f.hospital]
+        .join(' ').toLowerCase();
+      return terms.every(term => text.includes(term));
+    });
+    const documentRow = f => row('pdf-open-' + f.id, 'FileText', f.title, '', 'pdf-row');
+    const byTitle = (a, b) => a.title.localeCompare(b.title);
+    let content = '';
+    if (library) {
+      // Only the authorized assignment links a file to a profile. Several people
+      // can have the same name, and some library subjects have no profile.
+      const folders = people.map((p, i) =>
+        matches.some(f => f.child === p.id)
+          ? row('pdf-person-' + i, 'FolderClosed', p.label)
+          : '').join('');
+      if (folders) content += '<nav class="destinations" aria-label="Care recipients">' + folders + '</nav>';
+      const templates = matches.filter(f => f.hospital).sort(byTitle);
+      const others = matches.filter(f => !f.hospital && !f.child)
+        .sort((a, b) => a.name.localeCompare(b.name));
+      function group(name, items, render) {
+        if (!items.length) return '';
+        const rows = items.map(render).join('');
+        return query.trim() ? rows : details(name, rows);
+      }
+      content += group('Templates', templates, documentRow);
+      content += group('Other documents', others, f =>
+        '<h2>' + esc(f.name) + '</h2>' + documentRow(f));
+    } else content = matches.sort(byTitle).map(documentRow).join('');
+    host.innerHTML = content || (forms.length ? '<p class="empty-list">No matching documents.</p>' : '');
   }
   function adopt(data) {
     source = data;
     pageNo = data.page || 1;
+    choosingEdit = false;
     fields = { ...source.fields };
     selected = null;
     preview = review = null;
     stale = uncertain = false;
     error = '';
   }
-  async function open(id, revision, signal) {
+  async function open(id, revision, signal, edit = page === 'pdf-edit' || page === 'pdf-saved') {
     cancelPending();
     const owner = (pending = new AbortController());
     const combined = signal ? AbortSignal.any([owner.signal, signal]) : owner.signal;
@@ -261,11 +256,14 @@ export function createPdfForms({ api, member, library, onExit }) {
     status('Opening PDF…');
     try {
       const data = await call('open', { id, revision }, combined);
-      if (combined.aborted || start !== generation || closed || data.id !== id) return false;
+      if (combined.aborted || start !== generation || closed || data.id !== id ||
+          (revision != null && data.revision !== revision)) return false;
       ink = null;
       adopt(data);
-      go('pdf-edit', true);
-      return true;
+      // The field model is ready. A new utterance can edit it while the
+      // preview bitmap decodes. show still waits for the image before replying.
+      setBusy(false);
+      return await show(edit ? 'pdf-edit' : 'pdf-view', signal);
     } catch (e) {
       fail(e);
       return false;
@@ -288,6 +286,10 @@ export function createPdfForms({ api, member, library, onExit }) {
     } else panel.scrollTo(0, 0);
   }
   function selectField(key, focus = true) {
+    const sheet = $('.pdf-paper');
+    const animate = !focus && ledgerControl.listening() && !document.documentElement.classList.contains('still') &&
+      !matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const before = animate && sheet.getBoundingClientRect();
     if (!Object.hasOwn(fields, key) || locked(key)) return;
     selected = key;
     $('#pdf-field').value = key;
@@ -300,6 +302,14 @@ export function createPdfForms({ api, member, library, onExit }) {
       el.setAttribute('aria-pressed', String(el.dataset.do === 'pdf-field-' + activeIndex)),
     );
     zoomSheet(true);
+    if (before) {
+      const after = sheet.getBoundingClientRect();
+      const offset = 'translate(' + (before.left - after.left) + 'px,' + (before.top - after.top) + 'px)';
+      sheet.animate([
+        { transformOrigin:'0 0', transform: offset + ' scale(' + before.width / after.width + ')' },
+        { transformOrigin:'0 0', transform: 'none' },
+      ], { duration: 510, easing: 'cubic-bezier(.18,.8,.2,1)' });
+    }
     if (focus) {
       box.focus({ preventScroll: true });
       box.scrollIntoView({ block: 'nearest' });
@@ -436,8 +446,8 @@ export function createPdfForms({ api, member, library, onExit }) {
       review = result;
       changeIndex = 0;
       ink = editChange(first);
-      go('pdf-review', true);
-      return 'Review the change on screen.';
+      if (!await show('pdf-review', signal)) return 'Check the PDF on screen.';
+      return fromCommand ? {cue: 'approveChange'} : 'Review the change on screen.';
     } catch (e) {
       fail(e);
       return 'Check the form on screen.';
@@ -495,6 +505,7 @@ export function createPdfForms({ api, member, library, onExit }) {
       go('pdf-saved', true);
       $('#announce').textContent = 'Approved and saved.';
       if (sound) chime();
+      return true;
     } catch (e) {
       if (closed) return;
       if (e.status === 409) {
@@ -509,30 +520,38 @@ export function createPdfForms({ api, member, library, onExit }) {
       if (!closed) setBusy(false);
     }
   }
-  async function download() {
-    if (busy || changed().length) return;
+  async function download(signal) {
+    if (closed || signal?.aborted || document.hidden) return;
+    if (!source || !['pdf-view','pdf-edit','pdf-saved'].includes(page))
+      return 'Open the document first.';
+    if (busy || uncertain || changed().length) return 'Review the changes first.';
+    const version = current(), start = generation;
     setBusy(true);
     try {
-      const { pdf } = await call('pdf', current());
-      if (closed || !active()) return;
+      const { pdf } = await call('pdf', version, signal);
+      if (closed || signal?.aborted || document.hidden || !active() || start !== generation ||
+          source?.id !== version.id || source.revision !== version.revision) return;
       const a = document.createElement('a');
       const uri = URL.createObjectURL(new Blob([bytes(pdf)], { type: 'application/pdf' }));
-      a.download = source.id + '-r' + source.revision + '.pdf';
+      a.download = version.id + '-r' + version.revision + '.pdf';
       a.href = uri;
       a.click();
       setTimeout(() => URL.revokeObjectURL(uri), 2000);
       status('Downloaded copies stay on this device.');
+      return 'Check your downloads.';
     } catch (e) {
       fail(e);
+      return 'Unable to download that document.';
     } finally {
       if (!closed) setBusy(false);
     }
   }
   async function turnPage(number, key = null, signal) {
-    if (busy || number < 1 || number > source.pages) return false;
+    if (busy || !Number.isInteger(number) || number < 1 || number > (source.pages || 1)) return false;
     cancelPending();
     const owner = (pending = new AbortController());
     const combined = signal ? AbortSignal.any([owner.signal, signal]) : owner.signal;
+    const start = generation;
     setBusy(true);
     status('Opening page…');
     try {
@@ -540,6 +559,7 @@ export function createPdfForms({ api, member, library, onExit }) {
       if (
         closed ||
         combined.aborted ||
+        start !== generation ||
         data.id !== source.id ||
         data.revision !== source.revision ||
         data.page !== number ||
@@ -549,14 +569,13 @@ export function createPdfForms({ api, member, library, onExit }) {
       const next = changed().length
         ? await call('preview', { ...current(), page: number, fields }, combined)
         : null;
-      if (closed || combined.aborted) return false;
+      if (closed || combined.aborted || start !== generation) return false;
       pageNo = number;
       source = data;
       preview = next;
       selected = key;
       error = '';
-      go('pdf-edit', true);
-      return true;
+      return await show(page === 'pdf-edit' || page === 'pdf-saved' ? 'pdf-edit' : 'pdf-view', signal);
     } catch (e) {
       fail(e);
       return false;
@@ -564,18 +583,19 @@ export function createPdfForms({ api, member, library, onExit }) {
       if (pending === owner && !closed) setBusy(false);
     }
   }
-  async function nextChange(step) {
+  async function nextChange(step, signal) {
     const target = changeIndex + step;
     const key = changed()[target];
     if (!review || !key || busy || uncertain || stale) return;
-    const draft = review.draft_id;
+    const draft = review.draft_id, start = generation;
     setBusy(true);
     try {
       if (fieldPage(key) !== (review.page || 1)) {
-        const next = await call('page', { draft_id: draft, page: fieldPage(key) });
-        if (closed || !review || draft !== review.draft_id) return;
+        const next = await call('page', { draft_id: draft, page: fieldPage(key) }, signal);
+        if (closed || signal?.aborted || start !== generation || !review || draft !== review.draft_id) return;
         if (
           next.draft_id !== draft ||
+          next.revision !== review.revision ||
           next.id !== source.id ||
           next.page !== fieldPage(key) ||
           !equalFields(next.fields, fields)
@@ -585,7 +605,7 @@ export function createPdfForms({ api, member, library, onExit }) {
       }
       changeIndex = target;
       ink = editChange(key);
-      go('pdf-review', true);
+      return await show('pdf-review', signal);
     } catch (e) {
       fail(e);
     } finally {
@@ -726,14 +746,15 @@ export function createPdfForms({ api, member, library, onExit }) {
   }
   function screen() {
     if (!active()) return;
-    const listPage = page === 'pdf-list',
+    const viewing = page === 'pdf-view',
+      listPage = page === 'pdf-list',
       draft = page === 'pdf-edit',
       saved = page === 'pdf-saved';
     const head =
       '<header>' +
       ib('back', 'ArrowLeft', 'Back') +
       '<span class="identity">' +
-      esc(member.name) +
+      esc(viewing && library && !source.hospital ? source.name : member.name) +
       '</span></header>';
     const message =
       '<p role="status" id="pdf-status">' +
@@ -747,24 +768,20 @@ export function createPdfForms({ api, member, library, onExit }) {
       '<section tabindex="0" class="scroll"><div class="pdf-body">' +
       body +
       '</div></section>' +
-      (foot ? '<footer class="pdf-actions">' + foot + '</footer>' : '') +
-      (listPage || draft ? '<div class="pdf-talk"></div>' : '');
+      (foot ? '<footer class="pdf-actions">' + foot + '</footer>' : '');
     if (listPage)
       return wrapPdf(
         '<div class="pdf-heading">' +
           title(listTitle) +
           '</div>' +
-          '<div class="pdf-sub">' +
-          (library ? 'Documents' : 'Forms') +
-          ' <span id="pdf-count"></span></div>' +
           (library
             ? '<label class="pdf-search">' +
               icon('Search', 19) +
-              '<input type="search" placeholder="Find a name, form or number" maxlength="80" aria-label="Find a document" autocomplete="off" id="pdf-query" value="' +
+              '<input type="search" placeholder="Search documents" maxlength="80" aria-label="Find a document" autocomplete="off" id="pdf-query" value="' +
               esc(query) +
               '"></label>'
             : '') +
-          '<div id="pdf-groups" hidden></div><div id="pdf-results"></div><p id="pdf-status" role="status">Loading…</p><button class="link" data-do="pdf-list" hidden>Retry</button>',
+          '<div id="pdf-results"></div><p id="pdf-status" role="status">Loading…</p><button class="link" data-do="pdf-list" hidden>Retry</button>',
       );
     const identity = '<div class="pdf-ref">' + esc(source.id) + ' · ' + esc(source.name) + '</div>';
     if (page === 'pdf-leave')
@@ -783,6 +800,14 @@ export function createPdfForms({ api, member, library, onExit }) {
       '<div class="pdf-page"><div class="pdf-paper pdf-wait"><canvas width="612" height="792" id="pdf-sheet" role="img" aria-label="PDF page"></canvas>' +
       (editable ? '<div id="pdf-hits"></div>' : '') +
       '</div></div>';
+    if (viewing)
+      return wrapPdf(
+        heading + pageControls() + sheet,
+        message + '<div class="pdf-view-actions">' +
+          (past() ? link('pdf-reload', 'Latest', 'RefreshCw') : link('pdf-edit', 'Edit', 'PenLine')) +
+          action('pdf-download', 'Download PDF', 'ArrowDown') +
+        '</div>',
+      );
     const rev =
       '<div class="pdf-meta">' +
       identity +
@@ -863,6 +888,14 @@ export function createPdfForms({ api, member, library, onExit }) {
           : action('pdf-reload', 'Open current revision', 'FileText')),
     );
   }
+  // The page buttons, field targets and review controls settle after image
+  // decode. Wait for that render before returning the result to Florence.
+  async function show(target, signal) {
+    go(target, true);
+    const view = generation;
+    await painting;
+    return !closed && !signal?.aborted && view === generation && !$('.pdf-paper.pdf-wait');
+  }
   function mount() {
     if (!active()) return;
     const input = $('#pdf-query'),
@@ -873,98 +906,296 @@ export function createPdfForms({ api, member, library, onExit }) {
         query = input.value;
         filter();
       };
-    if ($('#pdf-sheet')) void paint(review || preview || source).catch(fail);
+    painting = $('#pdf-sheet') ? paint(review || preview || source).catch(fail) : undefined;
     if (select) {
       select.onchange = () => {
         const key = select.value;
-        if (fieldPage(key) !== pageNo) {
-          select.value = selected || '';
-          void turnPage(fieldPage(key), key);
-        } else selectField(key);
+        if (fieldPage(key) !== pageNo) select.value = selected || '';
+        void dispatch('pdf-field', key, undefined, true);
       };
       $('#pdf-text').oninput = (e) => update(e.target.value);
       if (selected !== null) selectField(selected, false);
     }
-    if (versions) versions.onchange = () => void open(source.id, Number(versions.value));
+    if (versions) versions.onchange = () => void dispatch('pdf-history', versions.value, undefined, true);
     if (stale && $('#pdf-latest')) $('#pdf-latest').hidden = false;
     updateActions();
   }
   function handle(key) {
-    if (!active()) {
-      if (key === 'pdf-list' || key === 'documents') {
-        void list();
-        return true;
-      }
-      return false;
-    }
-    if (busy) return true;
+    if (!active() && !['pdf-list','documents'].includes(key)) return false;
+    void dispatch(key, null, undefined, true);
+    return true;
+  }
+  // Touch and Florence use the same controls. Save, discard and undo retain
+  // their separate confirmation or manual paths.
+  async function dispatch(key, value, signal, manual = false) {
+    if (closed || signal?.aborted || document.hidden) return;
+    const unavailable = 'That control is no longer available.';
+    if (busy) return 'Finish the current action first.';
     if (uncertain && key !== 'pdf-save') {
       status('Check the save before leaving.', true);
-      return true;
+      return 'Check the save before leaving.';
+    }
+    if (!active()) {
+      if (!['pdf-list','documents'].includes(key)) return unavailable;
+      return await browse('', signal) ? 'Opened documents.' : 'Unable to load the document list.';
     }
     if (key === 'back') {
       if (page === 'pdf-list') {
         cancelPending();
         forms = [];
         query = '';
-        onExit();
-      } else if (page === 'pdf-review') interrupt();
-      else if (page === 'pdf-leave') {
+        await onExit();
+        return 'Closed documents.';
+      }
+      if (page === 'pdf-review') {
+        interrupt();
+        return 'Returned to the draft.';
+      }
+      if (page === 'pdf-leave') {
         go('pdf-edit', true);
         update(fields[selected]);
-      } else if (changed().length) {
+        return 'Returned to the draft.';
+      }
+      if (changed().length) {
         cancelPending();
         go('pdf-leave', true);
-      } else void list();
-    } else if (key === 'pdf-list' || key === 'pdf-leave') void list();
-    else if (key.startsWith('pdf-group-')) {
-      filterGroup = key.slice(10);
-      filter();
-    } else if (key === 'pdf-chime') {
+        return 'Choose whether to keep editing or discard the edits.';
+      }
+      return await list(signal) ? 'Opened documents.' : 'Unable to load the document list.';
+    }
+    if (page === 'pdf-list') {
+      if (key === 'pdf-list')
+        return await list(signal) ? 'Opened documents.' : 'Unable to load the document list.';
+      if (manual && library && key.startsWith('pdf-person-')) {
+        const person = people[Number(key.slice(11))];
+        if (person && forms.some(f => f.child === person.id)) return openPerson(person.id);
+      }
+      if (key.startsWith('pdf-open-')) {
+        const id = key.slice(9);
+        if (visibleForms().some(doc => doc.id === id)) return openDocument(id, choosingEdit, signal);
+      }
+      return unavailable;
+    }
+    if (!source) return unavailable;
+    if (manual && key === 'pdf-leave' && page === 'pdf-leave') return list();
+    if (page === 'pdf-review' && key === 'pdf-chime') {
       sound = !sound;
       const control = $('[data-do="pdf-chime"]');
       control.setAttribute('aria-pressed', String(sound));
       control.innerHTML = icon(sound ? 'Volume2' : 'VolumeX', 17);
-    } else if (key === 'pdf-page-next' || key === 'pdf-page-prev')
-      void turnPage(pageNo + (key.endsWith('next') ? 1 : -1));
-    else if (key === 'pdf-next-change' || key === 'pdf-prev-change')
-      void nextChange(key === 'pdf-next-change' ? 1 : -1);
-    else if (key.startsWith('pdf-open-')) void open(key.slice(9));
-    else if (key === 'pdf-reload') {
-      if (changed().length && !window.confirm('Discard this draft and open the latest revision?'))
-        return true;
-      void open(source.id);
-    } else if (key === 'pdf-zoom') {
+      return sound ? 'Save chime on.' : 'Save chime off.';
+    }
+    if (key === 'pdf-page-next' || key === 'pdf-page-prev') {
+      if (!['pdf-view','pdf-edit'].includes(page)) return unavailable;
+      return await turnPage(pageNo + (key.endsWith('next') ? 1 : -1), null, signal)
+        ? 'Opened page ' + pageNo + '.' : 'Unable to open that page.';
+    }
+    if (page === 'pdf-review' && (key === 'pdf-next-change' || key === 'pdf-prev-change'))
+      return await nextChange(key === 'pdf-next-change' ? 1 : -1, signal)
+        ? 'Reviewing change ' + (changeIndex + 1) + ' of ' + changed().length + '.'
+        : 'Unable to show that change.';
+    if (key === 'pdf-reload' || key === 'pdf-history') {
+      const history = key === 'pdf-history';
+      if (history && !['pdf-edit','pdf-saved'].includes(page)) return unavailable;
+      if (changed().length && (history || !manual ||
+          !window.confirm('Discard this draft and open the latest revision?')))
+        return 'Review or discard the changes first.';
+      const revision = history ? Number(value) : undefined;
+      if (history && (!Number.isInteger(revision) || revision < 1 || revision > source.latest))
+        return 'Choose a listed revision.';
+      return await open(source.id, revision, signal)
+        ? 'Opened revision ' + source.revision + '.' : 'Unable to open that revision.';
+    }
+    if (key === 'pdf-zoom' && $('[data-do="pdf-zoom"]')) {
       const panel = $('.pdf-page');
       zoomSheet(!panel.classList.contains('pdf-zoom'));
+      const zoom = panel.classList.contains('pdf-zoom');
       if (review) {
-        const zoom = panel.classList.contains('pdf-zoom');
         const button = $('[data-do="pdf-zoom"]');
         const label = zoom ? 'Show change' : 'View page';
         button.setAttribute('aria-label', label);
+        button.title = label;
         button.innerHTML = icon(zoom ? 'Minimize2' : 'Maximize2', 16) + label;
       }
       panel.scrollIntoView({ block: 'nearest' });
-    } else if (key === 'pdf-edit') go('pdf-edit', true);
-    else if (key === 'pdf-download') void download();
-    else if (key.startsWith('pdf-field-')) selectField(Object.keys(fields)[Number(key.slice(10))]);
-    else if (key === 'pdf-reset') {
+      if (review) return zoom ? 'Showing full page.' : 'Showing change.';
+      return zoom ? 'Zoomed in.' : 'Fit page.';
+    }
+    if (key === 'pdf-edit' && ['pdf-view','pdf-saved'].includes(page))
+      return openDocument(source.id, true, signal);
+    if (key === 'pdf-download') return download(signal);
+    if (manual && key === 'pdf-save' && page === 'pdf-review') return save();
+    if (page !== 'pdf-edit') return unavailable;
+    if (key === 'pdf-field' || /^pdf-field-\d+$/.test(key)) {
+      const field = key === 'pdf-field' ? value : Object.keys(fields)[Number(key.slice(10))];
+      if (manual && fieldPage(field) === pageNo) return selectField(field);
+      return editField(field, null, signal);
+    }
+    if (manual && key === 'pdf-reset' && selected !== null) {
       $('#pdf-text').value = source.fields[selected];
       update(source.fields[selected]);
-    } else if (key === 'pdf-review') void prepare();
-    else if (key === 'pdf-save' && page === 'pdf-review') void save();
-    return true;
+      return;
+    }
+    if (key === 'pdf-review') return prepare(signal);
+    return unavailable;
+  }
+  // An assignment in the library is a profile folder, never a document row.
+  const availableForms = () => library ? forms.filter(f => !f.child) : forms;
+  // Keep the same order as the displayed results. Collapsed groups, filtered
+  // items and profile folders are not selectable document rows.
+  function visibleForms() {
+    if (closed || page !== 'pdf-list') return [];
+    const authorized = new Map(availableForms().map(f => [f.id, f]));
+    return $$('[data-do^="pdf-open-"]')
+      .filter(button => !button.disabled && button.getClientRects().length)
+      .map(button => authorized.get(button.dataset.do.slice(9))).filter(Boolean);
+  }
+  function describe() {
+    if (!active()) return {};
+    if (page === 'pdf-list') return {
+      documents: visibleForms().map(({id, title}) => ({id, title})),
+      ...(choosingEdit ? {pending: 'Choose a document to edit'} : {}),
+    };
+    if (!source) return {};
+    const pending = uncertain ? 'Check save'
+      : stale || past() ? 'Reopen the latest revision before editing'
+      : page === 'pdf-review' ? 'Review changes to ' + changed()[changeIndex]
+      : page === 'pdf-leave' ? 'Keep editing or discard changes'
+      : page === 'pdf-edit' ? (selected ? 'Editing ' + selected : 'Choose a field')
+      : '';
+    return {
+      id: source.id,
+      title: source.title,
+      revision: source.revision,
+      page: review?.page || pageNo,
+      pages: source.pages || 1,
+      zoomed: !!$('.pdf-page')?.classList.contains('pdf-zoom'),
+      chime: sound,
+      labels: Object.keys(fields),
+      fields: stale || past() ? [] : Object.keys(fields).filter(key => !locked(key)),
+      ...(pending ? {pending} : {}),
+    };
+  }
+  async function openDocument(id, edit, signal) {
+    if (closed || signal?.aborted) return;
+    if (id != null && (typeof id !== 'string' || !id || id.length > 80))
+      return 'Choose a listed document.';
+    if (busy || uncertain) return 'Finish the current action first.';
+    if (source && changed().length) return 'Review or discard the changes first.';
+    if (active() && source && (id == null || id === source.id)) {
+      if (edit && (past() || stale)) return 'Open the latest revision before editing.';
+      const target = edit ? 'pdf-edit' : 'pdf-view';
+      if (page !== target && !await show(target, signal)) return 'Check the PDF on screen.';
+    } else {
+      if (page !== 'pdf-list' || !forms.length) {
+        if (!await browse(library && id != null ? id : '', signal)) return 'Unable to load the document list.';
+        if (closed || signal?.aborted || page !== 'pdf-list') return;
+      }
+      // An explicit ID can come from the authorized directory even when the
+      // search or a collapsed section hides its row. Profile folders still
+      // require that profile to be selected first.
+      const visible = visibleForms();
+      const match = id == null
+        ? visible.length === 1 && visible[0]
+        : availableForms().find(doc => doc.id === id);
+      if (!match) {
+        choosingEdit = edit;
+        return id == null ? 'Which document would you like?' : 'That document isn’t in this list.';
+      }
+      returnPoint = { id: match.id, y: scrollContainer().scrollTop };
+      if (!await open(match.id, undefined, signal, edit)) return 'Unable to open that document.';
+    }
+    return edit ? 'Which field would you like to change?' : 'Opened PDF.';
+  }
+  // Resolve a title or an ordinal only within the authorized, displayed list.
+  async function findDocument(request, signal) {
+    if (source && changed().length) return 'Review or discard the changes first.';
+    const text = cleanTurn(request).toLowerCase();
+    const edit = /^edit\b/.test(text) || (page === 'pdf-list' && choosingEdit);
+    const name = text.replace(/^(?:open|choose|select|pick|show(?: me)?|pull up|bring up|view|edit|find) /, '')
+      .replace(/^(?:my |the |this |that |a )+/, '');
+    const ordinal = /^(first|second|third|fourth|fifth|last)(?: one| document| file| form| pdf)?$/.exec(name);
+    const generic = /^(?:documents?|forms?|files?|pdf|it|one)$/.test(name);
+    if (!active() || page !== 'pdf-list') {
+      if (!await browse('', signal) || signal?.aborted || closed) return;
+    }
+    const visible = visibleForms();
+    const choice = ordinal && visible.at(['first','second','third','fourth','fifth'].indexOf(ordinal[1]));
+    const available = availableForms();
+    const task = !generic && !ordinal && formCommand('open ' + name, {forms: available});
+    let match = choice || (task?.type === 'open' && available.find(f => f.id === task.id));
+    if (!ordinal && !match && !generic) {
+      const title = name.replace(/^(?:document|file|form|pdf) /, '');
+      const candidates = visible.filter(f => f.title.toLowerCase().includes(title));
+      if (candidates.length === 1) match = candidates[0];
+    }
+    if (generic && visible.length === 1 && !library) match = visible[0];
+    if (!match) {
+      choosingEdit = edit;
+      return 'Which document? Say its title or position.';
+    }
+    return await open(match.id, undefined, signal, edit)
+      ? edit ? 'Which field would you like to change?' : 'Opened PDF.'
+      : 'Unable to open that document.';
   }
   async function command(words, action, signal) {
+    words = cleanTurn(words).replace(/^(?:yeah|yes)[, ]+(?:actually[, ]+)?(?=change|edit|replace|update|set)/i, '');
+
     const here = active();
-    if (!here && page !== 'today' && page !== 'recipients') return null;
+    if (!here && !['today', 'recipients', 'ask-record'].includes(page)) return null;
     if (busy || uncertain) return 'Finish the current action first.';
     if (here && action.type === 'back') {
       handle('back');
-      return 'Check the screen.';
+      return page === 'pdf-leave' ? 'Say keep editing or discard edits.' : 'Opened previous screen.';
     }
-    if (page === 'pdf-review' || page === 'pdf-leave') return 'Use the buttons on screen.';
-    if (page === 'pdf-edit' && action.type === 'review') return prepare(signal);
+    if (page === 'pdf-leave') {
+      if (/^(?:discard (?:the )?(?:draft|edits|changes)|keep editing)$/i.test(words)) {
+        handle(/^discard/i.test(words) ? 'pdf-leave' : 'back');
+        return 'Opened documents.';
+      }
+      return 'Say keep editing or discard edits.';
+    }
+    if (page === 'pdf-review') {
+      if (/^(?:no|nope|cancel|go back|keep editing|edit again)$/i.test(words)) {
+        interrupt();
+        return 'Back to editing.';
+      }
+      if (!/^(?:change|edit|update|set|replace|correct|make it|actually)\b/i.test(words))
+        return 'Say approve, or tell me what to change.';
+      interrupt();
+    }
+    const revision = /^(?:(?:open|view|show) )?(?:revision|version) (latest|original|\d+)$/i.exec(words);
+    if (here && source && revision && !changed().length) {
+      const index = {latest:source.latest, original:1}[revision[1].toLowerCase()] || Number(revision[1]);
+      if (index < 1 || index > source.latest) return 'Choose a listed revision.';
+      return await open(source.id, index, signal) ? 'Opened revision.' : 'Unable to open that revision.';
+    }
+    if (here && source && /^(?:zoom in|zoom out|fit page|zoom pdf)$/i.test(words)) {
+      zoomSheet(/zoom in|zoom pdf/i.test(words));
+      return 'Opened page.';
+    }
+    if (here && source && /^(?:download|download (?:this |the )?(?:document|file|pdf))$/i.test(words)) {
+      if (changed().length) return 'Review the changes first.';
+      return download(signal);
+    }
+    if (source && ['pdf-view','pdf-saved'].includes(page) &&
+        /^(?:edit|edit (?:it|(?:this |the )?(?:document|pdf|file|form)))$/i.test(words) && !past()) {
+      go('pdf-edit', true);
+      return 'Which field would you like to change?';
+    }
+    if (page === 'pdf-saved' && /^(?:change|edit|set|update|replace|correct)\b/i.test(words))
+      go('pdf-edit', true);
+    if (page === 'pdf-list' && /^search (?:for )?(.+)$/i.test(words) && library) {
+      query = words.replace(/^search (?:for )?/i, '').slice(0, 80);
+      $('#pdf-query').value = query;
+      filter();
+      return 'Opened matching documents.';
+    }
+    if (page === 'pdf-list' && forms.length && !/\b(?:bus|appointment) date\b/i.test(words) &&
+        !['documents', 'forms'].includes(action.type) &&
+        (/^(?:(?:open|choose|select|pick|show|view|edit) )?(?:the )?(?:first|second|third|fourth|fifth|last|\d+)(?: one| document| form| file| pdf)?[.!]?$/i.test(words) ||
+         forms.some(f => words.toLowerCase().includes(f.title.toLowerCase())))) return findDocument(words, signal);
+    if (page === 'pdf-edit' && (action.type === 'review' || /^review (?:the )?changes$/i.test(words))) return prepare(signal, true);
     if (
       ['documents', 'forms'].includes(action.type) ||
       /^(?:show|open) (?:all )?(?:my |the )?(?:demo )?(?:pdfs?|documents)[.!]?$/i.test(words)
@@ -997,8 +1228,9 @@ export function createPdfForms({ api, member, library, onExit }) {
       if (matches.length !== 1) return 'Open the form you want to change first.';
       if (!(await open(matches[0].id, undefined, signal))) return 'Open the form first.';
     }
-    const task = formCommand(words, { forms, fields: fields || {}, selected });
-    if (!task) return here ? 'Try “Open form 43” or choose a field.' : null;
+    const editable = Object.fromEntries(Object.entries(fields || {}).filter(([key]) => !locked(key)));
+    const task = formCommand(words, { forms: availableForms(), fields: editable, selected });
+    if (!task) return here && ['pdf-edit','pdf-review'].includes(page) ? 'Which field would you like to change?' : null;
     if (task.type === 'clarify') return task.message;
     if (task.type === 'open') {
       if (source && changed().length) return 'Review or discard the changes first.';
@@ -1006,18 +1238,45 @@ export function createPdfForms({ api, member, library, onExit }) {
         ? 'Opened PDF form.'
         : 'Unable to open that form.';
     }
-    if (!active() || page !== 'pdf-edit' || past() || stale) return 'Open the current form first.';
-    if (locked(task.key)) return 'That field belongs to the selected child and is fixed.';
-    if (fieldPage(task.key) !== pageNo && !(await turnPage(fieldPage(task.key), task.key, signal)))
+    return editField(task.key, task.type === 'change' ? task.value : null, signal, words);
+  }
+  // A requested prior suggestion is added to the field, preserving its current
+  // wording. The resulting draft uses the same review as a manual edit.
+  async function editField(key, value, signal, words = '', append = false) {
+    if (closed || signal?.aborted) return;
+    const correcting = page === 'pdf-review' && review && value !== null;
+    if (!source || (!correcting && !['pdf-view','pdf-edit','pdf-saved'].includes(page)) || past() || stale)
+      return 'Open the current form first.';
+    if (busy || uncertain || (review && !correcting)) return 'Finish the current action first.';
+    if (typeof key !== 'string' || !Object.hasOwn(fields, key)) return 'Choose a listed field.';
+    if (locked(key)) return 'That field belongs to the selected child and is fixed.';
+    if (append && value && fields[key]) value = fields[key].trimEnd() + ' ' + value;
+    if (value !== null && (typeof value !== 'string' || !value.trim() || value.length > 2500 ||
+        /[\x00-\x08\x0b-\x1f\u202a-\u202e]/u.test(value))) return 'Check the new wording.';
+    // Keep every staged field. Retire the old approval only after validating
+    // the correction, then prepare a fresh comparison of the proposed changes.
+    if (correcting) interrupt();
+    if (page !== 'pdf-edit') go('pdf-edit', true);
+    if (fieldPage(key) !== pageNo && !(await turnPage(fieldPage(key), key, signal)))
       return 'Check the page before editing.';
-    selectField(task.key, false);
-    if (task.type === 'change') {
-      $('#pdf-text').value = task.value;
-      update(task.value);
+    if (closed || signal?.aborted || page !== 'pdf-edit') return;
+    selectField(key, false);
+    if (value !== null) {
+      $('#pdf-text').value = value;
+      update(value);
       return prepare(signal, true);
     }
-    $('#pdf-text').scrollIntoView({ block: 'nearest' });
-    return 'Field selected.';
+    $('.pdf-page').scrollIntoView({ block: 'nearest' });
+    return /\bdate\b/i.test(key) || (key === 'Transport and trips' && /date/i.test(words))
+      ? 'What is the new date?' : 'What would you like this field to say?';
   }
-  return { listTitle, screen, mount, handle, command, dispose, interrupt, browse };
+  return {
+    listTitle, screen, mount, handle, command, dispose, interrupt, browse, findDocument,
+    describe, openDocument, selectField: editField, download,
+    press: (key, value, signal) => dispatch(key, value, signal),
+    operation: () => !busy && !stale && $('.ink-review.ink-ready') && review?.draft_id,
+    checking: () => uncertain,
+    dirty: () => !!source && (busy || uncertain || !!changed().length),
+    save,
+  };
 }

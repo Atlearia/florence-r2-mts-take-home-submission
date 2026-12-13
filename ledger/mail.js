@@ -51,6 +51,11 @@ const mail = (() => {
         )
       : '';
   }
+  const delivery = { sent: 'Sent', failed: 'Not sent', unconfirmed: 'Send unconfirmed' };
+  const senderLine = sender => sender
+    ? line('From', sender.name + ' <' + sender.address + '>')
+    : '';
+  const feedback = '<p role="status" id="connection-message"></p>';
   function inbox() {
     const { enabled, threads } = state.mail;
     const commands = row('mail-doctor','Stethoscope','Email my doctor') +
@@ -67,14 +72,14 @@ const mail = (() => {
       )
       .join('');
     if (window.careWorkspace) {
-      const inboxControl = window.careWorkspace.mailOnly() ? '' : enabled
-        ? link('mail-disable', 'Close local inbox')
-        : link('mail-enable', 'Open local inbox', 'Inbox');
+      const mailRows = threads.map((m, i) =>
+        btn('mail-open-' + i,
+          icon('Send', 19) + '<span><strong>' + esc(m.subject) + '</strong><small>' +
+          esc(m.address) + '</small></span><small>' + esc(delivery[m.status] || m.date) + '</small>',
+          'outgoing-row')).join('');
       return wrap(
         title('Email') +
-          gmail.history() +
-          (list || '<p class="empty-list">No messages yet.</p>') +
-          details('Email options', commands + inboxControl),
+          (mailRows || '<div class="mail-empty">' + icon('Mail', 36) + '<p>No messages yet.</p></div>'),
         action('mail-write', 'Write email', 'PenLine'),
       );
     }
@@ -97,9 +102,9 @@ const mail = (() => {
   }
   const message = (m) =>
     card(
-      line(m.outgoing ? 'To' : 'From', m.address) +
+      senderLine(m.sender) + line(m.outgoing ? 'To' : 'From', m.address) +
         line('Subject', m.subject) +
-        (m.date ? line(m.outgoing || !m.due ? 'Saved' : 'Received', m.date) : '') +
+        (m.date ? line(m.status ? 'Date' : m.outgoing || !m.due ? 'Saved' : 'Received', m.date) : '') +
         (m.due ? line('Reply by', m.due) : '') +
         `<p class="paperwork">${esc(m.body)}</p>` +
         (m.attachment == null ? '' : row('copy-' + m.attachment, 'Paperclip', 'View saved copy')),
@@ -118,6 +123,8 @@ const mail = (() => {
     threads.unshift(sent);
   }
   function thread(m) {
+    if (window.careWorkspace && m.status)
+      return wrap(title(delivery[m.status]) + message(m), action('mail-inbox', 'Email', 'Mail'));
     let name = m.due ? 'Reply needed' : 'Reply template';
     if (m.outgoing) name = needsFollowUp(m) ? 'Waiting for reply' : 'Email saved locally';
     let form = '';
@@ -171,6 +178,18 @@ const mail = (() => {
     change(target.name, target.value);
   });
   function editor(m) {
+    if (window.careWorkspace)
+      return wrap(
+        title('New email') +
+          '<div class="fields compose" id="email-fields">' +
+          senderLine(window.careWorkspace.sender()) +
+          '<label>To<input name="address" type="email" required maxlength="254" autocapitalize="none" autocomplete="off" value="' + esc(m.address) + '"></label>' +
+          '<label>Subject<input name="subject" required maxlength="200" autocomplete="off" value="' + esc(m.subject) + '"></label>' +
+          '<label class="compose-body"><span class="sr">Message</span><textarea name="body" placeholder="Write your message…" required rows="8" maxlength="20000" autocomplete="off">' +
+          esc(m.body) + '</textarea></label></div>' +
+          (m.contact && !m.address ? correspondence.details(m) : ''),
+        feedback + action('mail-review', 'Review email', 'ArrowRight'),
+      );
     return emailActions.frame(
       title(emailActions.active() ? 'Compose' : 'Email draft') +
         `<div class="fields" id="email-fields">
@@ -186,6 +205,14 @@ const mail = (() => {
     if (page === 'mail-commands') return emailActions.startScreen();
     if (page === 'mail-editor' && draft) return editor(draft);
     if (page === 'mail-preview' && preview) {
+      if (window.careWorkspace)
+        return wrap(
+          title('Review email') + message(preview) +
+            (preview.sender ? '' : '<p>No sender connected. Open the draft in your email app to send it.</p>'),
+          feedback + (preview.sender
+            ? action('mail-send', 'Send', 'Send')
+            : action('mail-download', 'Download draft', 'ArrowDown')) + link('back', 'Edit'),
+        );
       return emailActions.frame(
         title('Review email') + message(preview) + (preview.doctor ? line('Doctor for',state.care.label) : '') + (emailActions.active() ? '' : gmail.option()),
         action('mail-send', 'Save local copy', 'FileText') + link('back', 'Edit'),
@@ -194,7 +221,7 @@ const mail = (() => {
     const id = /^mail-open-(\d+)$/.exec(page)?.[1];
     return threads[id] ? thread(threads[id]) : inbox();
   }
-  function handle(key, prompt) {
+  async function handle(key, prompt) {
     const box = state.mail;
     if (key === 'mail-doctor') return correspondence.open('Email my doctor');
     if (key.startsWith('mail-choice-') && page==='mail-editor') return correspondence.choose(+key.slice(12));
@@ -239,9 +266,63 @@ const mail = (() => {
         if (!(emailActions.listening() ? field.checkValidity() : field.reportValidity())) return;
       }
       const [address, subject, body] = fields.map((f) => f.value.trim());
-      box.draft = { source: box.draft.source, address, subject, body, outgoing: true, doctor:!!box.draft.doctor };
+      const draft = box.draft;
+      const sender = window.careWorkspace?.sender();
+      let operation;
+      if (sender) {
+        const button = $('[data-do=mail-review]');
+        if (button.disabled) return;
+        button.disabled = true;
+        try {
+          const result = await window.careWorkspace.workspaceApi()('/api/mail-review', { address, subject, body });
+          if (!button.isConnected || box.draft !== draft) return;
+          const data = result.payload;
+          if (!result.draft_id || result.child !== state.care.id || data.address !== address ||
+              data.subject !== subject || data.body !== body || data.sender.name !== sender.name ||
+              data.sender.address !== sender.address) throw Error();
+          operation = result.draft_id;
+        } catch {
+          if (button.isConnected) $('#connection-message').textContent = 'Check the email address and try again.';
+          return;
+        } finally {
+          button.disabled = false;
+        }
+      }
+      box.draft = { source: draft.source, address, subject, body, outgoing: true,
+        ...(sender ? { sender, operation } : {}), doctor: !window.careWorkspace && !!draft.doctor };
       box.preview = Object.freeze(box.draft);
       return go('mail-preview');
+    }
+    if (window.careWorkspace && (key === 'mail-send' || key === 'mail-download')) {
+      const draft = box.preview;
+      if (page !== 'mail-preview' || !draft || draft !== box.draft) return;
+      if (key === 'mail-download') {
+        $('#connection-message').textContent = downloadDraft(draft)
+          ? 'Draft downloaded. No email sent.' : 'Check the recipient and try again.';
+        return;
+      }
+      const button = $('[data-do=mail-send]');
+      if (!draft.operation || !button || button.disabled) return;
+      const checking = button.dataset.check === 'true';
+      button.disabled = true;
+      button.textContent = checking ? 'Checking…' : 'Sending…';
+      try {
+        const { status } = await window.careWorkspace.workspaceApi()(checking ? '/api/mail-status' : '/api/mail-send', { draft_id: draft.operation });
+        if (!button.isConnected || draft !== box.preview) return;
+        if (status !== 'sent') throw Error(status);
+        box.threads.unshift({ ...draft, status, date: new Date().toLocaleDateString() });
+        box.draft = box.preview = null;
+        return go('mail-open-0', true);
+      } catch (e) {
+        if (!button.isConnected) return;
+        const failed = e.message === 'failed' || e.status === 409;
+        $('#connection-message').textContent = failed
+          ? 'Email not sent. Edit and review it again.' : 'Send unconfirmed. Check status before sending again.';
+        button.textContent = failed ? 'Not sent' : 'Check status';
+        button.dataset.check = 'true';
+        button.disabled = failed;
+        return;
+      }
     }
     if (
       key === 'mail-send' &&

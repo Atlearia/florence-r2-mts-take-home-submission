@@ -311,7 +311,7 @@ def _authorized(scope, library):
     # The library contains public templates and the original SIM exercise.
     # A child's hospital copy is accessible only after selecting that child.
     rows = scope.tx.rows(
-        """select f.id,f.title,f.name,f.focus,f.template,
+        """select f.id,f.child,f.title,f.name,f.focus,f.template,
                   h.hospital,h.url,h.landing,h.original_id as originalId,
                   (select max(revision) from form_revisions where id=f.id) as revision
            from demo_forms f left join hospital_sources h on h.id=f.id
@@ -487,6 +487,29 @@ def _save(scope, allowed, pending, draft_id, page):
         _clear(scope)
         scope.audit("form-save", draft_id)
     return {**_view(summary, record, pdf, page), "saved_id": draft_id}
+
+
+def summaries(scope, library):
+    """Read authorized titles and revisions without dismissing a pending edit."""
+    return _authorized(scope, library)
+
+
+def excerpt(scope, document_id, revision, label):
+    """Read the exact saved field in the displayed revision without clearing a draft."""
+    allowed = _authorized(scope, scope.child == LIBRARY)
+    document = next((item for item in allowed if item["id"] == document_id), None)
+    if not document or not revision or revision > document["revision"]:
+        return None
+    record, _ = _load(scope, document, revision)
+    fields = record["fields"]
+    if label and label not in fields:
+        return None
+    selected = [(label, fields[label])] if label else fields.items()
+    heading = f'{document["title"]} ({document_id}, saved revision {revision})'
+    scope.audit("form-open", f"{document_id}@{revision}")
+    return heading + "\n\n" + "\n\n".join(
+        f"{key}\n{value or 'No entry in this field.'}" for key, value in selected
+    )
 
 
 def run(scope, action, cmd):

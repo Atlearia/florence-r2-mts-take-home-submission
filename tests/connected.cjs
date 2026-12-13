@@ -140,7 +140,7 @@ const adminPass = require('node:fs').readFileSync(0, 'utf8');
       assert.deepEqual(await p.locator('.destinations button:not([data-do=pdf-list])').allTextContents(), [
         'Notes', 'Calendar', 'Email',
       ]);
-      assert.equal(await p.locator('.home [data-do]:not(.destinations button, .care-person)').count(), 0);
+      assert.equal(await p.locator('.home [data-do]:visible:not(.destinations button, .care-person)').count(), 0);
     };
     await checkHome();
     await click('notes');
@@ -210,12 +210,133 @@ const adminPass = require('node:fs').readFileSync(0, 'utf8');
       assert.equal(await p.locator('h1').innerText(), 'Hello, Morgan');
       assert.equal(await p.locator('[data-do=pdf-list]').innerText(), 'All Documents');
     };
+    await p.route('**/api/start', async route => {
+      const response = await route.fetch();
+      const data = await response.json();
+      Object.assign(data.features, { localSpeech: false, localCues: false });
+      await route.fulfill({response, json: data});
+    }, {times: 1});
+    await p.evaluate(() => {
+      window.SpeechRecognition = class {
+        static available() { return 'available'; }
+        processLocally = false;
+        start() { window.mic = this; this.onstart(); }
+        abort() { this.stopped = true; }
+      };
+    });
     await login('admin', adminPass);
     await personal();
     await click('account');
     assert.equal(await p.locator('.profile-name').innerText(), 'Morgan');
     await click('back');
     await checkHome();
+    await click('account');
+    await click('support-settings');
+    await click('support-scan');
+    await click('back');
+    await click('back');
+    await p.evaluate(() => document.fonts.ready);
+    for (const [width, height] of [[1280, 730], [320, 568], [390, 844], [1280, 900]]) {
+      await p.setViewportSize({ width, height });
+      const overflow = await p.locator('.today').evaluate(el => el.scrollHeight - el.clientHeight);
+      if (process.env.FLORENCE_UI_PROOFS)
+        await p.locator('.glass').screenshot({ path: process.env.FLORENCE_UI_PROOFS + '/home-' + height + '.png' });
+      assert.equal(overflow, 0, 'Home overflow with switch scanning at ' + height);
+      const mic = p.locator('.fc-start');
+      const idle = await mic.boundingBox();
+      await mic.click();
+      await p.waitForFunction(() => window.mic && !mic.stopped);
+      await p.evaluate(() => mic.onresult({
+        results: [{ isFinal: false, 0: { transcript: 'Can you tell me about the appointment '.repeat(10) } }],
+      }));
+      assert.deepEqual(await mic.boundingBox(), idle);
+      await p.evaluate(() => mic.onresult({ results: [{ isFinal: true, 0: { transcript: 'Hello Florence' } }] }));
+      await wait('.fc-turn .talk-reply');
+      assert.deepEqual(await mic.boundingBox(), idle);
+      assert.equal(await p.locator('.today').evaluate(el => el.scrollHeight - el.clientHeight), 0);
+      if (process.env.FLORENCE_UI_PROOFS)
+        await p.locator('.glass').screenshot({ path: process.env.FLORENCE_UI_PROOFS + '/voice-' + height + '.png' });
+      await mic.click();
+    }
+    await click('account');
+    await click('support-settings');
+    await click('support-scan');
+    await click('back');
+    await click('back');
+    await click('mail');
+    assert.doesNotMatch(await p.locator('#app').innerText(), /Email options|local inbox/);
+    await click('mail-write');
+    assert.equal(await p.locator('#doctor-contact').count(), 0);
+    await fill('[name=address]', 'care@example.org');
+    await fill('[name=subject]', 'Visit');
+    await fill('[name=body]', 'Please confirm the time.');
+    if (process.env.FLORENCE_UI_PROOFS)
+      await p.locator('.glass').screenshot({path: process.env.FLORENCE_UI_PROOFS + '/compose.png'});
+    await click('mail-review');
+    assert.equal(await p.locator('[data-do=mail-send]').count(), 0);
+    const [draft] = await Promise.all([p.waitForEvent('download'), click('mail-download')]);
+    assert.match(require('node:fs').readFileSync(await draft.path(), 'utf8'), /^X-Unsent: 1/);
+    await home(p);
+    await click('calendar');
+    await click('calendar-new');
+    const localDay = await p.evaluate(() => {
+      const now = new Date();
+      return new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0,10);
+    });
+    assert.equal(await p.inputValue('#event-date'), localDay);
+    assert.equal(await p.locator('#event-date').getAttribute('min'), localDay);
+    const sender = { name: 'Morgan', address: 'morgan@example.org' };
+    await p.route('**/api/select', async route => {
+      const response = await route.fetch();
+      await route.fulfill({ response, json: { ...await response.json(), sender } });
+    }, { times: 1 });
+    await p.selectOption('#event-recipient', 'demo/043');
+    await p.locator('.identity').filter({hasText:'Odel'}).waitFor();
+    await click('back');
+    await click('calendar-new');
+    assert.equal(await p.inputValue('#event-recipient'), 'demo/043');
+    await fill('#event-title', 'Afternoon visit');
+    await fill('#event-date', '2027-04-09');
+    await fill('#event-time', '12:15');
+    if (process.env.FLORENCE_UI_PROOFS)
+      await p.locator('.glass').screenshot({path: process.env.FLORENCE_UI_PROOFS + '/appointment.png'});
+    await click('calendar-review');
+    await wait('[data-do=calendar-confirm]');
+    assert.match(await p.locator('.card').innerText(), /Odel Fennick/);
+    await click('calendar-confirm');
+    await p.getByText(/Appointment added/).first().waitFor();
+    await click('back');
+    await click('mail');
+    await click('mail-write');
+    let attempts = 0;
+    const draft_id = 'synthetic-mail-operation';
+    await p.route('**/api/mail-review', route => {
+      const { address, subject, body } = route.request().postDataJSON();
+      return route.fulfill({json: {draft_id, child:'demo/043', payload:{ sender, address, subject, body }}});
+    });
+    await p.route('**/api/mail-send', route => {
+      attempts++;
+      return route.abort();
+    });
+    await p.route('**/api/mail-status', route => {
+      assert.equal(route.request().postDataJSON().draft_id, draft_id);
+      return route.fulfill({json: {status:'sent'}});
+    });
+    await fill('[name=address]', 'office@example.org');
+    await fill('[name=subject]', 'Follow-up');
+    await fill('[name=body]', 'What time should I arrive?');
+    await click('mail-review');
+    await wait('[data-do=mail-send]');
+    assert.match(await p.locator('.card').innerText(), /Morgan <morgan@example.org>/);
+    assert.equal(attempts, 0);
+    await click('mail-send');
+    await p.getByRole('button', {name:'Check status'}).click();
+    await p.getByRole('heading', {name:'Sent'}).waitFor();
+    assert.equal(attempts, 1);
+    await home(p);
+    await click('calendar');
+    assert.doesNotMatch(await p.locator('#app').innerText(), /Afternoon visit/);
+    await home(p);
     await p.getByRole('button', { name: 'Care recipients' }).press('Enter');
     assert.equal(await p.locator('.care-person').count(), 3);
     assert.doesNotMatch(await p.locator('#app').innerText(), /admin|Morgan/i);
@@ -226,8 +347,13 @@ const adminPass = require('node:fs').readFileSync(0, 'utf8');
     assert.match(await p.locator('h1').innerText(), /Care recipients/);
     assert.equal(await p.locator('.home').count(), 0);
     assert.equal(await p.locator('.scroll').evaluate(el => el.scrollWidth - el.clientWidth), 0);
+    assert(await p.getByRole('button', {name:'Talk to Florence'}).isVisible());
+    assert(await p.getByRole('button', {name:'Type', exact:true}).isVisible());
+    await click('calendar');
+    await p.getByText('Afternoon visit').waitFor();
+    await click('back');
     await click('notes');
-    assert.match(await p.locator('.identity').innerText(), /Odel Fennick · SIM-043/);
+    assert.match(await p.locator('.identity').innerText(), /^Odel Fennick$/);
     assert.doesNotMatch(await p.locator('#app').innerText(), /Temi|Zoya|All Documents/);
     await click('back');
     await p.getByRole('button', { name: /Temi/ }).click();

@@ -568,7 +568,8 @@ function startDraft(value, editing = null) {
   if (!ledgerControl.listening()) $('#draft').focus({ preventScroll: true });
 }
 function handle(key) {
-  if (window.careWorkspace?.handle(key)) return;
+  const connected = window.careWorkspace?.handle(key);
+  if (connected) return connected;
   if (key === 'reset' || key === 'lock' || (page === 'account' && key === 'sign-out')) {
     account.reset();
     go(key === 'lock' ? 'locked' : 'welcome', true);

@@ -177,6 +177,13 @@ class Store:
                 if bool(has_owner_table) != personal:
                     raise ValueError("Wrong workspace database.")
                 if personal:
+                    tx.query("""create table if not exists workspace_actions (
+                        id text primary key, actor text not null, child text not null references children,
+                        generation text not null, kind text not null, payload text not null,
+                        replaces text unique references workspace_actions, status text not null,
+                        recorded text not null)""")
+                    tx.query("""create index if not exists workspace_subject
+                        on workspace_actions(actor, child, kind, recorded)""")
                     # Keep the original owner and its optional local verifier intact.
                     tx.query("""create table if not exists local_accounts (
                         username text primary key collate nocase,

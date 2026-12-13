@@ -2,8 +2,18 @@
 // or execute a navigation. The application checks those separately.
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { intent, recipient } from '../florence/web/intent.js';
+import { contextRequest, intent, recipient } from '../florence/web/intent.js';
 import { choiceReply, dateReply, asksForSource, plan } from '../florence/web/assistant.js';
+
+import { namedRequest, resultCue } from '../florence/web/voice-ui.js';
+
+test('incomplete actions have a specific spoken follow-up', () => {
+  assert.equal(resultCue('Which document would you like?'), 'whichDocument');
+  assert.equal(resultCue('Which source would you like to open?'), 'whichSource');
+  assert.equal(resultCue('What wording should I put in the note?'), 'noteText');
+  assert.equal(resultCue('Which field should I change?'), 'field');
+  assert.equal(resultCue('Unable to open that document.'), undefined);
+});
 
 const scope = {
   people: [
@@ -17,12 +27,45 @@ const scope = {
   selfId: 'me',
 };
 
+test('context questions list authorized people without opening a profile picker', async () => {
+  for (const [text, section] of [
+    ['Who am I caring for?', 'people'],
+    ['Who are my care recipients?', 'people'],
+    ['Which profiles do you have?', 'people'],
+    ['What context do you know?', 'overview'],
+    ['What do you know about me?', 'overview'],
+    ['What records can you see for this profile?', 'overview'],
+  ]) {
+    assert.equal(contextRequest(text), section);
+    let calls = 0;
+    const result = await plan(text, {features: {ai: false}}, {}, null, async (path, body) => {
+      calls++;
+      assert.equal(path, '/api/context');
+      assert.deepEqual(body, {section});
+      return {answer: 'Authorized workspace context'};
+    }, new AbortController().signal);
+    assert.deepEqual(result, {tool: 'reply', answer: 'Authorized workspace context'});
+    assert.equal(calls, 1);
+  }
+  for (const text of ["Who are my children's doctors?", 'What notes do you have about allergies?', 'What do you know about Ari?'])
+    assert.equal(contextRequest(text), null);
+});
+
 test('a follow-up keeps the clock, validates dates and avoids guessing ranges', () => {
   assert.equal(
     dateReply('Was pickup yesterday at 3 pm?', 'March the 4th, 2026.'),
     'Was pickup 2026-03-04 at 3 pm?',
   );
   assert.equal(dateReply('What happened today?', '2024-02-29'), 'What happened 2024-02-29?');
+  assert.equal(
+    dateReply('What happened today?', 'March the sixth, 2026'),
+    'What happened 2026-03-06?',
+  );
+  assert.equal(
+    dateReply('What happened today?', 'July twenty first 2026'),
+    'What happened 2026-07-21?',
+  );
+  assert.equal(dateReply('What happened today?', 'April thirty-first, 2026'), undefined);
   assert.equal(dateReply('What happened today?', 'February 29, 2026'), undefined);
   assert.equal(dateReply('What happened since yesterday?', '2026-03-04'), undefined);
   assert.equal(dateReply('Was it yesterday or today?', '2026-03-04'), undefined);
@@ -33,7 +76,7 @@ test('a follow-up keeps the clock, validates dates and avoids guessing ranges', 
   assert.equal(choiceReply('Ari', choices, scope.people), undefined);
 });
 
-test('a model proposal never supplies a profile, draft text or a UI command', async () => {
+test('a model can select an authorized profile but never supply draft text or a UI command', async () => {
   const session = { features: { ai: true }, children: scope.people, child: 'me', selfId: 'me' };
   const api = async () => ({
     ai: 'assisted',
@@ -51,7 +94,7 @@ test('a model proposal never supplies a profile, draft text or a UI command', as
     api,
     new AbortController().signal,
   );
-  assert.deepEqual(result, { tool: 'note', pick: false, search: '', ai: 'assisted' });
+  assert.deepEqual(result, { tool: 'note', pick: false, search: '', ai: 'assisted', person:'b' });
 });
 
 test('a document request across recipients always prompts for a person', () => {
@@ -193,4 +236,13 @@ test('no ambiguous, negated, reported or irreversible commands become navigation
     assert.equal(intent(invalid, scope), null);
     assert.equal(recipient(invalid, scope), null);
   }
+});
+
+test('document owners must be unique and agree within a request', () => {
+  const request = (words) => namedRequest(words, scope.people);
+  assert.equal(request("Edit Ari Quinn's plan").person, 'a');
+  assert.equal(request("Edit Ari's plan").person, undefined);
+  assert.equal(request('Edit this document from Ari Lund').person, 'b');
+  assert.equal(request("Edit Ari Quinn's document for Ari Lund").mixed, true);
+  assert.equal(request("Edit May's document for Jo").mixed, true);
 });

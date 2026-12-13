@@ -1,6 +1,5 @@
-// The planner can name a tool. It never supplies a route, profile ID, record
-// field, or text to speak. Keep all context inside this selection's notebook.
-import { intent, recipient } from './intent.js';
+// Model proposals name scoped tools and controls, never executable selectors.
+import { contextRequest, intent, recipient } from './intent.js';
 
 export function scopeOf(session) {
   return { people: session.children, current: session.child, selfId: session.selfId };
@@ -34,18 +33,39 @@ export function toolsFor(session, member) {
 
 const responses = new Set(['help', 'hello', 'blocked', 'clarify', 'children']);
 
-// Resolve "the second one" against the last displayed choices only. A spoken
-// or typed name still needs an explicit tap on the labelled profile.
+// Both typed and hands-free results use the same source and scope checks.
+export function checkedPassages(result, child) {
+  const evidence = result.evidence || {};
+  if (result.decision === 'answer' && !Object.keys(evidence).length) throw Error();
+  const sources = new Map(result.sources.map((n) => [n.id, n]));
+  const ordered = result.briefing ? result.sources.map((n) => n.id) : Object.keys(evidence);
+  return [
+    ...ordered.flatMap((id) => [
+      { id, quote: evidence[id] },
+      ...(result.briefing?.more?.[id] || []).map((quote) => ({ id, quote, continuation: true })),
+    ]),
+    ...(result.related || []).map((r) => ({ ...r, related: true })),
+  ].map((p) => {
+    const n = sources.get(p.id);
+    if (!n || n.child !== child || !p.quote || !n.text.includes(p.quote)) throw Error();
+    return { ...p, n };
+  });
+}
+
+// Resolve names and positions against this turn's authorized list only.
 export function choiceReply(text, choices, people) {
   if (!choices.length) return;
   const name = text
     .toLowerCase()
     .trim()
     .replace(/[.?!,]+$/, '')
-    .replace(/^(?:for |what about |how about |let's do )?(?:the )?/, '')
+    .replace(/^(?:(?:yo|hey|okay|ok|florence|please|yeah)[, ]+)+/, '')
+    .replace(/^(?:(?:choose|select|pick|open|go with|switch to|for|what about|how about|let's do) )?(?:the )?/, '')
     .replace(/,? please$/, '');
-  const ordinal = /^(first|second|third|fourth|fifth)(?: one)?$/.exec(name);
-  if (ordinal) return choices[['first', 'second', 'third', 'fourth', 'fifth'].indexOf(ordinal[1])];
+  const ordinal = /^(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)(?: one| person| profile| care recipient)?$/.exec(name);
+  if (ordinal) return choices['first second third fourth fifth sixth seventh eighth ninth tenth'.split(' ').indexOf(ordinal[1])];
+  const index = /^(?:(?:person|profile|number) )?(\d+)$/.exec(name);
+  if (index) return choices[Number(index[1]) - 1];
   const matches = choices.filter(({ person }) => {
     const full = people.find((p) => p.id === person)?.name.toLowerCase();
     return full && (name === full || name === full.split(' ')[0]);
@@ -69,16 +89,31 @@ export function asksForSource(text) {
   );
 }
 
-export async function plan(text, session, tools, previous, api, signal) {
+export async function plan(text, session, tools, previous, api, signal, topics = [], chat = null) {
+  if (session.features.ai && chat) {
+    try {
+      const step = await api('/api/understand', {text, previous, consent:true, ...chat}, signal);
+      if (step.person != null && !session.children.some(p => p.id === step.person))
+        return {tool:'unavailable'};
+      if (step.turn && step.turn.answer !== (step.answer || step.prompt)) delete step.turn;
+      return step;
+    } catch (error) {
+      if (signal.aborted || [401,403,409].includes(error.status)) throw error;
+      return {tool:'unavailable'};
+    }
+  }
+  const section = contextRequest(text);
+  if (section) {
+    const result = await api('/api/context', {section}, signal);
+    return {tool: 'reply', answer: result.answer, ...(result.turn ? {turn: result.turn} : {})};
+  }
   const scope = scopeOf(session);
   const target = recipient(text, scope);
   const local = intent(text, scope);
+  // Offline and older non-conversation callers still use the local parser.
   if (local?.tool === 'blocked') return local;
-  // Never forward another person's name to the planner for disambiguation.
   if (target?.pick) return { tool: local?.tool || 'ask', ...target };
-  if (local) return local;
-  // The existing draft parsers work on literal, final user input only. Keep
-  // draft words out of the model and stop at the same editor as Home.
+  if (local) return target?.person ? {...local, person: target.person, pick: false} : local;
   if (
     /^(?:(?:please|could you|can you|would you)[, ]+)*(?:add|take|make|write|draft|compose|new|create|start|record|book|schedule|arrange|plan|set up)\b/i.test(
       text,
@@ -90,15 +125,34 @@ export async function plan(text, session, tools, previous, api, signal) {
   }
   if (!session.features.ai) return { tool: 'ask' };
   try {
-    const p = await api('/api/understand', { text, previous, consent: true }, signal);
+    const p = await api(
+      '/api/understand',
+      { text, previous, consent: true, ...(topics.length ? { topics } : {}) },
+      signal,
+    );
     if (
       (Object.hasOwn(tools, p.tool) || responses.has(p.tool)) &&
       typeof p.pick === 'boolean' &&
       typeof p.search === 'string' &&
       p.search.length <= 80 &&
       ['off', 'assisted', 'unavailable'].includes(p.ai)
-    )
-      return { tool: p.tool, pick: p.pick, search: p.search, ai: p.ai };
+    ) {
+      const step = { tool: p.tool, pick: p.pick, search: p.search, ai: p.ai };
+      if (p.person != null) {
+        if (!session.children.some(person => person.id === p.person)) return {tool:'unavailable'};
+        step.person = p.person;
+      }
+      if (
+        p.ai === 'assisted' &&
+        !p.pick &&
+        p.tool === 'ask' &&
+        Number.isInteger(p.reference) &&
+        p.reference >= 0 &&
+        p.reference < topics.length
+      )
+        step.reference = p.reference;
+      return step;
+    }
   } catch (error) {
     if (signal.aborted || [401, 403, 409].includes(error.status)) throw error;
   }
@@ -117,6 +171,12 @@ export function canSupplyDate(question) {
   return !/\d|\b(?:since|before|after|until|between|last|week|month|year)\b/i.test(withoutClock);
 }
 
+const ordinals = (
+  'first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth ' +
+  'thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth'
+).split(' ');
+ordinals.push(...ordinals.slice(0, 9).map((day) => 'twenty-' + day), 'thirtieth', 'thirty-first');
+
 // Accept an explicit day, month and year. Never infer a timezone or replace
 // ranges, relative cutoffs or multiple dates.
 export function dateReply(question, reply) {
@@ -125,10 +185,13 @@ export function dateReply(question, reply) {
     .toLowerCase()
     .replace(/^(?:on |check )/, '')
     .replace(/[.?!]$/, '');
-  const spoken = /^([a-z]+) (?:the )?(\d\d?)(?:st|nd|rd|th)?,? (\d{4})$/.exec(reply);
+  const spoken = /^([a-z]+) (?:the )?(\d\d?(?:st|nd|rd|th)?|[a-z]+(?:[ -][a-z]+)?),? (\d{4})$/.exec(
+    reply,
+  );
   if (spoken) {
     const month = months.indexOf(spoken[1]) + 1;
-    reply = [spoken[3], String(month).padStart(2, '0'), spoken[2].padStart(2, '0')].join('-');
+    const day = parseInt(spoken[2], 10) || ordinals.indexOf(spoken[2].replace(' ', '-')) + 1;
+    reply = [spoken[3], String(month).padStart(2, '0'), String(day).padStart(2, '0')].join('-');
   }
   if (!/^\d{4}-\d\d-\d\d$/.test(reply)) return;
   const d = new Date(reply);

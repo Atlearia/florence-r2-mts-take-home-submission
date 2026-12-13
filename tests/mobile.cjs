@@ -43,7 +43,9 @@ async function exercise(browser, width, height) {
   for (const [section, create] of [['calendar', 'calendar-new'], ['mail', 'mail-write']]) {
     await click(section);
     await fits(section);
-    assert.equal(await p.locator('.fc, [data-do=lock], [data-do=mail-commands]').count(), 0);
+    assert.equal(await p.locator('[data-do=lock], [data-do=mail-commands]').count(), 0);
+    assert(await p.locator('.fc-start').isVisible());
+    assert(await p.locator('.fc-toggle').isVisible());
     assert.equal(await p.locator('footer .primary').getAttribute('data-do'), create);
     await click(create);
     await fits(create);
@@ -52,26 +54,25 @@ async function exercise(browser, width, height) {
     await p.locator('.destinations').waitFor();
   }
   await click('account');
-  await p.locator('details:has([data-do=circle]) summary').click();
-  await click('circle');
-  await fits('Circle');
-  await click('back');
-  await click('documents');
-  await fits('Documents');
-  await click('back');
+  assert.doesNotMatch(await p.locator('#app').innerText(), /More tools/);
   await click('services');
   await fits('Voice');
   await click('back');
   await click('back');
   await click('notes');
   await fits('Notes');
-  assert.equal(await p.locator('.fc, [data-do=lock]').count(), 0);
+  assert.equal(await p.locator('[data-do=lock]').count(), 0);
+  assert(await p.locator('.fc-start').isVisible());
+  assert(await p.locator('.fc-toggle').isVisible());
+  assert.equal(await p.locator('[data-do=ask-record]:visible').count(), 0);
+  await click('back');
+  await p.locator('.fc-toggle').click();
   await click('ask-record');
   await fits('Question');
   await click('ask-priorities');
   await p.locator('[data-do=passage-4]').waitFor();
   await fits('Highlights');
-  await click('back');
+    await click('chat-reset');
   await p.fill('#ask-text', 'What helped Kit during the fire drill?');
   await click('ask-send');
   await p.locator('[data-do=passage-0]').waitFor();

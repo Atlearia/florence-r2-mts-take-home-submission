@@ -45,7 +45,6 @@ assert.equal(url.hostname, '127.0.0.1');
       };
     });
     const btn = (k) => p.locator('[data-do="' + k + '"]').first();
-    const h = p.locator('h1');
     const { home, signOut } = require('./profile-navigation.cjs');
     const start = p.getByRole('button', { name: 'Talk to Florence' });
     const stop = p.getByRole('button', { name: 'Stop listening' });
@@ -69,13 +68,20 @@ assert.equal(url.hostname, '127.0.0.1');
     await p.goto(url.href);
     await start.click();
     await say('Add a note, Packed a blue bag.');
+
     await p.locator('#draft').waitFor();
     await say('Review my node.');
     await btn('confirm').waitFor();
     assert.equal(await p.evaluate(() => state.approval.text), 'Packed a blue bag.');
-    await say('Confirm');
-    await p.locator('.fc-hint').filter({hasText: 'Voice cannot approve'}).waitFor();
-    await btn('confirm').waitFor();
+    // After a detour a bare agreement must not accidentally commit the note.
+    for (const words of ['Do not approve', 'Yeah']) {
+      await Promise.all([p.waitForResponse('**/api/check'), say(words)]);
+      await p.locator('.fc[data-phase=listening]').waitFor();
+      await btn('confirm').waitFor();
+    }
+    await say('Approve this change');
+    await btn('edit-note').waitFor();
+    assert.match(await p.locator('#app').innerText(), /Packed a blue bag/);
     await signOut(p);
     await btn('demo-role-0').click();
     await start.click();
@@ -84,8 +90,10 @@ assert.equal(url.hostname, '127.0.0.1');
     assert.equal(await p.locator('.fc-status').innerText(), '');
     assert.equal(await p.locator('.talk').count(), 1);
     await say('go into email');
-    await h.filter({ hasText: 'Email' }).waitFor();
+    await btn('mail-write').waitFor();
+    await p.locator('#app > .fc .fc-live').waitFor();
     await say('send an email to my doctor');
+
     await p.locator('[name=address]').waitFor();
     await say('message delayed', false);
     await p.locator('[name=body]').fill('Typed draft');
@@ -104,7 +112,7 @@ assert.equal(url.hostname, '127.0.0.1');
       await route.fulfill({ response: res, json });
     });
     await btn('demo-role-0').click();
-    await btn('notes').click();
+    await p.locator('.fc-toggle').click();
     await btn('ask-record').click();
     assert.equal(await p.locator('[data-option=rank]').count(), 0);
     await p.locator('#ask-text').fill('What helped during the fire drill?');
@@ -114,30 +122,82 @@ assert.equal(url.hostname, '127.0.0.1');
       ranked = data.ai;
       await route.continue({ postData: JSON.stringify({ ...data, ai: false }) });
     });
+    // Every new message, including a follow-up and a familiar command, goes
+    // through the conversational planner. Return synthetic tool decisions here.
+    const planned = [];
+    const completed = [];
+    const feedback = {
+      ask: 'I found a passage about the drill.',
+      mail: 'Email is open. You can write a message here.',
+      today: 'You are back on Home.',
+      calendar: 'Your calendar is open.',
+    };
+    const offer = {
+      question: 'Has anyone written to me?',
+      answer: 'Would you like me to open Email?',
+      proof: 'synthetic',
+    };
+    const replies = new Map([
+      ['What helped during the fire drill?', {tool:'ask'}],
+      [offer.question, {tool:'reply', answer:offer.answer, turn:offer}],
+      ['Yes, please.', {tool:'mail'}],
+      ['go home', {tool:'today'}],
+      ['open anything', {tool:'reply', answer:'Which part of your workspace would you like to see?'}],
+      ['open today', {tool:'today'}],
+      ['go into email', {tool:'mail'}],
+      ['open calendar', {tool:'calendar'}],
+    ]);
+    await p.route('**/api/understand', async route => {
+      const data = route.request().postDataJSON();
+      assert.equal(data.channel, data.text === 'What helped during the fire drill?' ? 'text' : 'speech');
+      assert.ok(Array.isArray(data.view.controls));
+      assert.ok(replies.has(data.text), data.text);
+      if (data.outcome) {
+        assert.equal(data.text, planned.at(-1));
+        const {tool, status} = data.outcome;
+        assert.equal(tool, replies.get(data.text).tool);
+        if (tool === 'ask') {
+          assert.equal(status, 'displayed');
+          assert.ok(data.outcome.sources > 0);
+        } else {
+          assert.equal(status, 'returned');
+          assert.equal(data.screen, tool);
+        }
+        const answer = feedback[tool];
+        const turn = {question:data.text, answer, audible:true, proof:'synthetic-' + completed.length};
+        completed.push(turn);
+        return route.fulfill({json:{tool:'reply', answer, turn, pick:false, search:'', ai:'assisted'}});
+      }
+      if (data.text === 'Yes, please.') assert.deepEqual(data.recent.at(-1), offer);
+      if (data.text === 'go home')
+        assert.ok(data.view.controls.some(control => control.label === 'Write an email'));
+      if (data.text === 'go into email') assert.deepEqual(data.recent, []);
+      planned.push(data.text);
+      await route.fulfill({json:{...replies.get(data.text),pick:false,search:'',ai:'assisted'}});
+    });
     await btn('ask-send').click();
     await btn('passage-0').waitFor();
+    assert.match(await p.locator('#ask-response').innerText(), /passage about the drill/);
     assert.equal(ranked, true);
     await home(p);
-    const navigation = [];
-    await p.route('**/api/navigate', async (route) => {
-      const body = route.request().postDataJSON();
-      navigation.push(body);
-      await route.fulfill({
-        json: { destination: body.text === 'open anything' ? 'mail-send' : 'mail' },
-      });
-    });
-
     await start.click();
-    await say('Has anyone written to me?');
-    await h.filter({ hasText: 'Email' }).waitFor();
-    assert.equal(navigation[0].current, 'today');
-    assert.equal(await start.count(), 0);
+    await say(offer.question);
+    await p.locator('.home .fc-turn').filter({hasText:'open Email'}).waitFor();
+    assert.equal(planned.at(-1), offer.question);
+    await say('Yes, please.');
+    await btn('mail-write').waitFor();
+    const reply = text => p.locator('.fc-turn > .talk-reply').filter({hasText:text}).waitFor();
+    await reply(feedback.mail);
+    await say('go home');
+    await p.locator('.home .fc-live').waitFor();
+    await reply(feedback.today);
     await say('open anything');
-    await p.locator('.fc-hint').filter({ hasText: 'Which action' }).waitFor();
-    await h.filter({ hasText: 'Email' }).waitFor();
-    assert.equal(navigation[1].current, 'mail');
-    assert.equal(navigation[1].previous, 'today');
+    await p.locator('.fc-turn').filter({ hasText: 'Which part of your workspace' }).waitFor();
+    await p.locator('.home .fc-live').waitFor();
     await say('open today');
+    await reply(feedback.today);
+    await p.locator('.fc[data-phase=listening]').waitFor();
+    assert.deepEqual(planned, [...replies.keys()].slice(0,6));
     await stop.click();
     await signOut(p);
     withVoice = true;
@@ -161,10 +221,16 @@ assert.equal(url.hostname, '127.0.0.1');
       if (body.action === 'options') return route.fulfill({ json: { enabled: true } });
       if (body.action === 'transcribe') {
         uploads++;
+        if (uploads === 2) return route.fulfill({status:422, json:{}});
         return route.fulfill({ json: { text: uploads === 1 ? 'go into email' : 'open calendar' } });
       }
-      assert.equal(body.action, 'speak');
-      spoken.push(body.status);
+      if (body.action === 'reply') {
+        assert.deepEqual(body.turn, completed.at(-1));
+        spoken.push(body.turn.answer);
+      } else {
+        assert.equal(body.action, 'speak');
+        spoken.push(body.status);
+      }
       await route.fulfill({ json: { audio: 'YWJj' } });
     });
     await p.evaluate(() => {
@@ -241,24 +307,36 @@ assert.equal(url.hostname, '127.0.0.1');
     await p.waitForFunction(() => Number(document.querySelector('.bloom').style.getPropertyValue('--voice-scale')) > 1);
     await p.evaluate(() => (window.loud = false));
     await p.waitForFunction(() => played === 1);
-    assert.deepEqual(spoken, ['mail']);
+    assert.deepEqual(spoken, [feedback.mail]);
     await p.evaluate(() => (window.loud = true));
     await p.waitForFunction(() => paused === 1);
     await p.evaluate(() => (window.loud = false));
-    await h.filter({ hasText: 'Calendar' }).waitFor();
+    await p.waitForFunction(() => played === 2);
+    assert.deepEqual(spoken, [feedback.mail, 'again']);
+    await p.locator('.fc-hint').filter({hasText:'say that again'}).waitFor();
+    await p.evaluate(() => (window.loud = true));
+    await p.waitForFunction(() => paused === 2);
+    await p.evaluate(() => (window.loud = false));
+    await btn('calendar-new').waitFor();
+    await p.waitForFunction(() => played === 3);
+    assert.deepEqual(spoken, [feedback.mail, 'again', feedback.calendar]);
     await stop.click();
-    assert.equal(await p.locator('.fc').count(), 0);
+    assert.equal(await p.evaluate(() => paused), 3);
     await home(p);
     assert.equal(await p.evaluate(() => tracks), 2);
-    assert.equal(uploads, 2);
+    assert.equal(uploads, 3);
+    assert.deepEqual(planned, [...replies.keys()]);
+    assert.deepEqual(completed.map(turn => turn.question),
+      [...replies].filter(([,step]) => step.tool !== 'reply').map(([question]) => question));
     // A stale command cannot cross a denied access check, even with a frame already open.
-    await p.route('**/api/controls', (route) => route.fulfill({ status: 403, json: {} }));
+    await p.route('**/api/check', (route) => route.fulfill({ status: 403, json: {} }));
     await type('go into email');
     await btn('demo-role-0').waitFor();
+    assert.deepEqual(planned, [...replies.keys()]);
     assert.equal(await p.locator('.fc,iframe').count(), 0);
     assert.deepEqual(errors, []);
     console.log(
-      'Mobile local voice, email edits, OpenAI routing, cloud microphone, interruption and lock passed.',
+      'Simulated voice, email edits, synthetic model routing, interruption and lock passed.',
     );
   } finally {
     await browser.close();

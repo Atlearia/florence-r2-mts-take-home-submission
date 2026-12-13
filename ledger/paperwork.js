@@ -49,7 +49,7 @@ const paperwork = (() => {
   const valuesFor = (type) =>
     Object.fromEntries(
       templates[type].keys
-        .filter((key) => key !== 'contact' || !state.care.self)
+        .filter((key) => key !== 'contact' || (!state.care.self && profile().contact))
         .map((key) => [key, profile()[key] || '']),
     );
   const submitted = (type) =>
@@ -72,8 +72,10 @@ const paperwork = (() => {
         body:
           'Hello,\n\nPlease see the attached ' +
           (type === 'letter' ? 'letter' : name.toLowerCase()) +
-          '.\n\nThank you,\n' +
-          (state.care.self ? profile().name : profile().contact),
+          '.\n\nThank you' +
+          (state.care.self || profile().contact
+            ? ',\n' + (state.care.self ? profile().name : profile().contact)
+            : '.'),
       },
       changes: [],
       edit: null,

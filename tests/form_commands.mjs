@@ -126,7 +126,10 @@ unclear('Replace October 15 with October 16', { fields, selected: 'Student prefe
 unclear('Replace October 15 with October 16', { fields: { [key]: 'October 15 or October 15?' } });
 unclear('Change to Print the map', { fields });
 unclear('Change to Print the map', { fields, selected: '__proto__' });
-unclear('Change the date to October 16', { fields });
+assert.deepEqual(formCommand('Change the date to October 16', { fields }), bus);
+assert.deepEqual(formCommand('Yeah, actually change the date.', { fields }), {type:'select',key});
+assert.deepEqual(formCommand('October sixteenth.', { fields, selected:key }), bus);
+unclear('Change the date to October 16', {fields:{'Appointment date':'', 'Follow-up date':''}});
 unclear('Edit follow up', { fields: { 'Follow up': '', 'Follow-up': '' } });
 assert.deepEqual(
   formCommand('Fill in the home support with A ride home.', { fields: { 'Home support': '' } }),

@@ -61,6 +61,21 @@ def test_refresh_revokes_session_and_requires_both_fields(tmp_path):
         assert resumed["generation"] != state["generation"]
 
 
+def test_specific_cue_takes_precedence_over_verified_fallback(tmp_path, monkeypatch):
+    monkeypatch.setattr(local_voice, "CUES", tmp_path)
+    manifest = {}
+    for key in ("whose", "whoseDocuments"):
+        data = key.encode()
+        (tmp_path / (key + ".mp3")).write_bytes(data)
+        manifest[key] = local_voice.digest(key, data)
+        (tmp_path / "verified.json").write_text(json.dumps(manifest))
+        assert base64.b64decode(local_voice.playback("whoseDocuments")) == data
+    (tmp_path / "whoseDocuments.mp3").write_bytes(b"altered")
+    assert base64.b64decode(local_voice.playback("whoseDocuments")) == b"whose"
+    with pytest.raises(local_voice.VoiceError):
+        local_voice.playback("screen")
+
+
 def test_local_speech_and_cues_are_scoped(tmp_path, monkeypatch):
     monkeypatch.setattr(local_voice, "available", lambda: True)
     monkeypatch.setattr(local_voice, "CUES", tmp_path)

@@ -77,6 +77,25 @@ def cue(key):
     raise VoiceError(503, "Prepare the local voice cues.")
 
 
+# Older installs may have a verified general prompt but no specific clip yet.
+# Preparation still checks the exact clip, so a fallback never prevents an update.
+_FALLBACK = {
+    "manual": "draft", "newDate": "date", "approveChange": "draft",
+    "updates": "topic", "sameTopic": "topic", "earlier": "topic",
+    "whoseDocuments": "whose", "selectPerson": "whose",
+    "found": "answer", "miss": "topic", "confirmTool": "again",
+}
+
+
+def playback(key):
+    try:
+        return cue(key)
+    except VoiceError as error:
+        if error.status != 503 or key not in _FALLBACK:
+            raise
+        return cue(_FALLBACK[key])
+
+
 def prepare():
     """Explicit paid setup, through an authenticated running local server."""
     import time
@@ -105,7 +124,7 @@ def prepare():
                 time.sleep(0.9)
                 reply = client.post(
                     "voice",
-                    json=dict(session, action="speak", status=key, consent=True),
+                    json=dict(session, action="speak", status=key, consent=True, verify_audio=True),
                 )
                 if reply.status_code == 422:
                     print("Verification failed", key, flush=True)
