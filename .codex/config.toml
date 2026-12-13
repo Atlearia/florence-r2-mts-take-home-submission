@@ -1,0 +1,11 @@
+# Public documentation only. Never send records, audio, identifiers or credentials.
+# Optional at startup so offline work and fixture checks do not depend on either host.
+[mcp_servers.openaiDeveloperDocs]
+url = "https://developers.openai.com/mcp"
+enabled_tools = ["search_openai_docs", "fetch_openai_doc", "get_openapi_spec", "list_api_endpoints", "list_openai_docs"]
+required = false
+
+[mcp_servers.livekit-docs]
+url = "https://docs.livekit.io/mcp/"
+enabled_tools = ["docs_search", "get_pages", "get_docs_overview", "get_sdks", "get_changelog", "code_search", "get_python_agent_example"]
+required = false

@@ -1,0 +1,28 @@
+@font-face {
+  font-family: dm-sans;
+  src: url(fonts/dm-sans-normal.woff2) format('woff2');
+  font-weight: 100 1000;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: newsreader;
+  src: url(fonts/newsreader-normal.woff2) format('woff2');
+  font-weight: 100 1000;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: newsreader;
+  src: url(fonts/newsreader-italic.woff2) format('woff2');
+  font-weight: 100 1000;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: jetbrains-mono;
+  src: url(fonts/jetbrains-mono-normal.woff2) format('woff2');
+  font-weight: 100 1000;
+  font-style: normal;
+  font-display: swap;
+}

@@ -1,0 +1,39 @@
+# A durable care record
+
+For a standalone prototype, start with PostgreSQL for accepted text, versioned facts, grants and a change log. Keep permitted attachments in private encrypted object storage. Make indexes and summaries rebuildable from these records. If a provider already owns a clinical chart, define which fields it controls and how local reports remain distinguishable.
+
+## Data and authority
+
+| Record | Preserve | Check |
+| --- | --- | --- |
+| Access grant | Organization, child, actor, allowed actions, data classes, purpose, start, expiry, revocation, authority evidence, approver, policy version | Check current eligibility even for historical reads. Separate permission to read, edit, confirm clinical facts, export, delegate or record audio. |
+| Source version | Organization, child, note ID, version, author, reporter, original text or attachment reference, event time and precision, original zone, recorded time, status, superseded ID, reason | Use composite references that prevent cross-child links. Preserve unknown dates and uncertainty. Quarantine mixed-child notes for separation before indexing. |
+| Extracted assertion | Source version and exact span, value and unit, subject, negation, effective interval, extraction method/version, verification state, reviewer and time | Validate the span against the preserved text. Distinguish a reported statement from a verified fact. A correction supersedes its target only. Other contradictions need review. |
+| Search entry | Scoped source version, text offsets, sensitivity, embedding model and index generation | Inherit the strictest applicable source permissions. Restrict an entire mixed summary or rebuild it from authorized inputs. |
+| Audit event | Actor, opaque subject and resource IDs, action, purpose, decision, policy version, timestamp, request ID | Protect logs separately, limit access and retention, record denials and exports. Avoid note text, transcripts, prompts and tokens. |
+
+Use [default-deny checks on each request](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html), including attachments, history, counts, background jobs and cached answers. Backstop with [PostgreSQL row security](https://www.postgresql.org/docs/current/ddl-rowsecurity.html) for both visible and newly written rows. Test with a non-owner runtime role without superuser or `BYPASSRLS` privileges. Isolate actor context per transaction on pooled connections. Verify scope at the server even if the client provides an ID.
+
+## Saving and changing records
+
+- Commit the source version, audit event and queued indexing work together. Acknowledge a save only after durable commit. Use a scoped idempotency key for retries and reject reuse with changed content. Require the expected prior version for edits. Reconcile failed imports and indexing jobs against committed IDs and show incomplete status.
+- On correction or withdrawal, invalidate affected assertions, snippets, answers and summaries immediately. Reject late jobs for obsolete generations. For historical questions, distinguish what was recorded by the cutoff from when events occurred. Enforce today's access and withdrawal rules first.
+- On revocation, block new releases, stop in-flight streams and invalidate grants, links and caches. Keep access revocation distinct from an authorized purge. Track removals through files, derived stores and processors. Record retention exceptions and backup expiry. Restore in isolation and replay later revocations and deletions before serving reads.
+- Offer authorized users a source timeline, correction history, sharing controls and a scoped export. Include source IDs, versions, time precision, provenance and an attachment manifest. Recheck permission at download and protect the export separately. Previously downloaded copies may remain with recipients.
+
+## Finding evidence
+
+1. Scope each query at the data layer to the permitted organization, child, classes, purpose and time window. Preserve exact values, codes and units in structured fields. For a request for all records, page through a consistent snapshot in stable order and reconcile counts. Disclose gaps in coverage.
+2. Retrieve important current and disputed entries directly. For a narrative query, combine literal matches and [PostgreSQL full-text ranking](https://www.postgresql.org/docs/current/textsearch-controls.html). If paraphrases are missed, benchmark [pgvector hybrid retrieval](https://github.com/pgvector/pgvector#hybrid-search) against this baseline. Approximate indexes can yield too few matches [under restrictive filters](https://github.com/pgvector/pgvector#filtering). Compare to exact search within the permitted subset.
+3. Deduplicate by source version, check surrounding clauses, retrieve connected corrections and contrary reports, then verify the original text under fresh access checks. When an index lags, search the authoritative rows or mark the result incomplete. Missing evidence cannot establish absence.
+
+## External systems
+
+- For FHIR R4, map the child to Patient and a family informant to [RelatedPerson](https://hl7.org/fhir/R4/relatedperson.html). Exchange note metadata through [DocumentReference](https://hl7.org/fhir/R4/documentreference.html). Use [Consent, Provenance and AuditEvent](https://hl7.org/fhir/R4/secpriv-module.html) to represent choices, authorship and access events. Enforce permissions independently. Match the partner's profile, issuer, patient identifier and resource version. Start with narrow read-only [SMART scopes](https://hl7.org/fhir/smart-app-launch/scopes-and-launch-context.html). Quarantine ambiguous matches.
+- Inspect [Medplum's launch demo](https://github.com/medplum/medplum/tree/968eefe3d185df980d774c2732ab0ba80713cc42/examples/medplum-smart-on-fhir-demo) and [access policies](https://www.medplum.com/docs/access/access-policies). Check [Binary.securityContext](https://www.medplum.com/docs/access/binary-security-context) for each file, particularly when a shared patient's attachment is restricted to fewer readers. [Synthea](https://github.com/synthetichealth/synthea) can supply synthetic FHIR bundles for import tests.
+- [OpenAI Astra Healthcare](https://help.openai.com/en/articles/20001656-healthcare-model-configurations-in-the-openai-api) is an optional Responses API configuration for medical evidence. Its healthcare index can be queried with web search enabled and live web access disabled. Keep this in a separate general research flow with no child data. Verify model availability, tool eligibility, contractual coverage and cited evidence before use. A paper cannot establish what happened to a child.
+- Two unrelated products have similar names. [Astra Health](https://astrahealth.ai/astra-health-faqs) describes a clinical scribe. [Astra DB](https://docs.datastax.com/en/astra-db-serverless/databases/hybrid-search.html) offers hybrid search and documents US processing for reranking. No Astra dependency is needed for local records.
+
+## Before real data
+
+Establish who operates the service, who can consent for each purpose, how a child's evolving rights or custody changes affect access, where processing happens and what retention rules apply. Review all subprocessors, including speech, analysis, embeddings, storage and telemetry. Document encryption and key custody, recovery tests, incident response, correction and deletion procedures, and applicable agreements. Keep raw audio retention off by default. For context, see [Canadian privacy commissioners on young people](https://www.priv.gc.ca/en/about-the-opc/what-we-do/provincial-and-territorial-collaboration/joint-resolutions-with-provinces-and-territories/res_231005_01/) and [US HHS health app scenarios](https://www.hhs.gov/hipaa/for-professionals/special-topics/health-apps/index.html). Determine applicable law for the actual deployment with qualified review.

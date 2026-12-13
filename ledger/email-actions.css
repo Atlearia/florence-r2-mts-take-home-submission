@@ -1,0 +1,88 @@
+.email-view h1 {
+  margin-bottom: 16px;
+}
+.email-view .line b {
+  white-space: pre-wrap;
+}
+.email-view .email-updated {
+  color: var(--green);
+}
+.email-updated :is(input, textarea) {
+  border-color: var(--green);
+  box-shadow: 0 0 0 2px var(--mint);
+}
+.email-examples {
+  padding: 12px 12px 12px 42px;
+  border-radius: 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  font-weight: 600;
+}
+.email-examples li {
+  padding: 5px;
+}
+.email-examples li::marker {
+  color: var(--red);
+}
+.email-tools {
+  border-top: 1px solid var(--line);
+  padding-top: 9px;
+}
+#email-status {
+  font-size: 0.88rem;
+  color: var(--dim);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.email-console,
+.email-links,
+.email-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.email-console {
+  margin-top: 7px;
+}
+.email-console input {
+  background: var(--card);
+  border: 1px solid #928b79;
+  border-radius: 9px;
+  color: var(--ink);
+  font: inherit;
+  min-height: 45px;
+  min-width: 0;
+  width: 0;
+  flex: 1;
+  padding: 6px 10px;
+}
+.email-console input::placeholder {
+  color: var(--dim);
+}
+.email-links {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+.email-links .link,
+.email-buttons .link {
+  width: auto;
+  min-width: 44px;
+  margin: 0;
+  gap: 5px;
+  font-size: 0.9rem;
+}
+.email-buttons .primary {
+  flex: 1;
+}
+.email-links .link svg {
+  width: 18px;
+}
+@media (max-width: 370px) {
+  .email-view + footer .email-links .link svg {
+    display: none;
+  }
+  .email-links .link {
+    font-size: 0.87rem;
+  }
+}

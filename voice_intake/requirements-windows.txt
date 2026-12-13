@@ -1,0 +1,9 @@
+# Tested with 64-bit CPython 3.12 on Windows. CPU builds, no service credentials.
+numpy==2.4.4
+onnxruntime==1.27.0
+faster-whisper==1.2.1
+av==19.1.0
+ctranslate2==4.9.3
+rapidfuzz==3.14.3
+# Schema contract checks only
+jsonschema==4.26.0

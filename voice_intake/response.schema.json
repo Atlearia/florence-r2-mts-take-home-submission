@@ -1,0 +1,168 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Florence intake response",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["decision", "reason"],
+      "properties": {
+        "decision": {"enum": ["wait", "discard", "clarify"]},
+        "reason": {"type": "string", "minLength": 1}
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "origin",
+        "decision",
+        "source",
+        "checks",
+        "events",
+        "issues",
+        "questions"
+      ],
+      "properties": {
+        "schema_version": {"const": 1},
+        "origin": {"enum": ["typed", "voice"]},
+        "decision": {"enum": ["clarify", "review"]},
+        "source": {"type": "string"},
+        "checks": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["semantics"],
+          "properties": {
+            "semantics": {"const": "rules"},
+            "end_probability": {"type": "number", "minimum": 0, "maximum": 1}
+          }
+        },
+        "events": {"type": "array", "items": {"$ref": "#/$defs/event"}},
+        "issues": {"type": "array", "items": {"type": "string"}},
+        "questions": {"type": "array", "items": {"type": "string"}}
+      }
+    }
+  ],
+  "$defs": {
+    "span": {
+      "type": "object",
+      "required": ["start", "end", "text"],
+      "properties": {
+        "start": {"type": "integer", "minimum": 0},
+        "end": {"type": "integer", "minimum": 1},
+        "text": {"type": "string", "minLength": 1}
+      }
+    },
+    "cue": {
+      "type": "object",
+      "required": ["tag"],
+      "properties": {
+        "tag": {
+          "enum": [
+            "nutrition",
+            "fluids",
+            "sleep",
+            "toileting",
+            "pickup",
+            "activity",
+            "support",
+            "behavior",
+            "health"
+          ]
+        }
+      },
+      "$ref": "#/$defs/span",
+      "unevaluatedProperties": false
+    },
+    "suggestion": {
+      "type": "object",
+      "required": ["suggested"],
+      "properties": {"suggested": {"type": "string"}},
+      "$ref": "#/$defs/span",
+      "unevaluatedProperties": false
+    },
+    "event": {
+      "type": "object",
+      "required": [
+        "tags",
+        "cues",
+        "times",
+        "quantities",
+        "negations",
+        "uncertainty",
+        "corrections",
+        "suggestions",
+        "issues"
+      ],
+      "properties": {
+        "tags": {
+          "type": "array",
+          "items": {
+            "enum": [
+              "nutrition",
+              "fluids",
+              "sleep",
+              "toileting",
+              "pickup",
+              "activity",
+              "support",
+              "behavior",
+              "health"
+            ]
+          }
+        },
+        "cues": {"type": "array", "items": {"$ref": "#/$defs/cue"}},
+        "times": {"type": "array", "items": {"$ref": "#/$defs/time"}},
+        "quantities": {"type": "array", "items": {"$ref": "#/$defs/span"}},
+        "negations": {"type": "array", "items": {"$ref": "#/$defs/span"}},
+        "uncertainty": {"type": "array", "items": {"$ref": "#/$defs/span"}},
+        "corrections": {"type": "array", "items": {"$ref": "#/$defs/span"}},
+        "suggestions": {"type": "array", "items": {"$ref": "#/$defs/suggestion"}},
+        "issues": {"type": "array", "items": {"type": "string"}}
+      },
+      "$ref": "#/$defs/span",
+      "unevaluatedProperties": false
+    },
+    "time": {
+      "type": "object",
+      "required": ["kind", "precision", "value", "needs_clarification"],
+      "properties": {
+        "kind": {"enum": ["time", "date", "duration", "relative"]},
+        "precision": {
+          "enum": [
+            "exact",
+            "vague",
+            "approximate",
+            "range",
+            "bounded",
+            "relative",
+            "ambiguous",
+            "invalid",
+            "uncertain"
+          ]
+        },
+        "value": {
+          "oneOf": [
+            {"type": "null"},
+            {"type": "string"},
+            {
+              "type": "object",
+              "required": ["amount", "unit"],
+              "additionalProperties": false,
+              "properties": {"amount": {"type": "number"}, "unit": {"type": "string"}}
+            }
+          ]
+        },
+        "needs_clarification": {"type": "boolean"}
+      },
+      "if": {"properties": {"precision": {"const": "exact"}}},
+      "then": {
+        "properties": {"needs_clarification": {"const": false}, "value": {"not": {"type": "null"}}}
+      },
+      "else": {"properties": {"needs_clarification": {"const": true}, "value": {"type": "null"}}},
+      "$ref": "#/$defs/span",
+      "unevaluatedProperties": false
+    }
+  }
+}

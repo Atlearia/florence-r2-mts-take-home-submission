@@ -1,0 +1,377 @@
+/* A single sheet in the Ledger, with the same type and tab colours as Today's folder. */
+.doc-view {
+  overflow-wrap: anywhere;
+}
+.doc-heading,
+.doc-actions,
+.doc-options {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.doc-heading {
+  margin-bottom: 20px;
+}
+.doc-heading h1,
+.doc-heading .link {
+  margin: 0;
+}
+.doc-heading .link {
+  flex: none;
+}
+.doc-heading .link,
+.doc-options .link {
+  text-decoration: none;
+}
+.doc-actions .link {
+  width: auto;
+  padding-inline: 10px;
+}
+.doc-actions {
+  justify-content: space-evenly;
+  flex-wrap: wrap;
+  gap: 0 6px;
+}
+.doc-status:not(:empty) {
+  margin-bottom: 8px;
+  font-weight: 620;
+}
+.doc-sheet {
+  position: relative;
+  background: var(--card);
+  margin: 0 0 22px;
+  border: 1px solid #d3cdbd;
+  border-radius: 12px;
+  padding: 0 18px 7px;
+  box-shadow: 0 6px 15px -10px #4d371648;
+}
+.doc-sheet.writable {
+  margin-inline: 2px;
+  box-shadow:
+    0 3px 0 -1px #eee5cb,
+    0 4px 0 -1px #c2b8a1,
+    0 9px 13px -9px #604b2a4a;
+}
+.doc-letterhead {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border-bottom: 1px solid var(--line);
+  min-height: 59px;
+  font: 680 1rem/1.3 var(--sans);
+  letter-spacing: -0.025em;
+  padding-block: 10px;
+}
+.doc-letterhead svg,
+.doc-field > svg {
+  color: var(--red);
+}
+.doc-letterhead strong {
+  min-width: 0;
+}
+.doc-letterhead span {
+  margin-left: auto;
+  color: var(--dim);
+  font: 550 0.78rem var(--mono);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.writable .doc-letterhead span {
+  color: #78321a;
+}
+.doc-field {
+  width: 100%;
+  min-height: 60px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  padding-block: 12px;
+  scroll-margin-block: 18px;
+}
+.doc-field + .doc-field {
+  border-top: 1px solid var(--line);
+}
+.doc-data {
+  display: block;
+  min-width: 0;
+  flex: 1;
+}
+.doc-label {
+  display: block;
+  font: 550 0.87rem/1.4 var(--sans);
+  color: var(--dim);
+  letter-spacing: -0.01em;
+  margin-bottom: 3px;
+}
+.doc-value {
+  display: block;
+  position: relative;
+  font-size: 1.08rem;
+  font-weight: 610;
+  letter-spacing: -0.018em;
+  line-height: 1.32;
+  white-space: pre-wrap;
+}
+.doc-field.blank {
+  margin: 3px 0 6px;
+  border: 1px dashed #a56745;
+  color: #833119;
+  padding: 11px 12px;
+  border-radius: 8px;
+  background: #fff2d8;
+}
+.doc-field.blank .doc-label {
+  color: #813f24;
+}
+.doc-field.amended .doc-label {
+  color: var(--green);
+  font-weight: 690;
+}
+.doc-field:hover:enabled .doc-value {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.doc-field:focus-visible {
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.doc-field mark {
+  color: inherit;
+  background: var(--mint);
+  border-bottom: 2px solid var(--green);
+}
+.doc-field .outgoing {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  overflow: hidden;
+  color: var(--red);
+  text-decoration: line-through;
+  pointer-events: none;
+}
+.doc-prior {
+  padding: 17px;
+  margin-bottom: 23px;
+  background: var(--sand);
+  border-radius: 11px;
+  max-height: 28dvh;
+  overflow-y: auto;
+}
+.doc-prior p {
+  white-space: pre-wrap;
+  font: 540 1.55rem/1.32 var(--serif);
+  letter-spacing: -0.025em;
+}
+.doc-prior mark {
+  color: var(--red);
+  background: transparent;
+  text-decoration: line-through;
+  text-decoration-thickness: 1.5px;
+}
+.doc-zoom .fields {
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.doc-zoom .fields input,
+.doc-zoom .fields textarea {
+  font-size: 1.2rem;
+  line-height: 1.4;
+  resize: vertical;
+  padding: 14px;
+}
+.doc-zoom .fields input[type='email'] {
+  font-size: 1rem;
+}
+.doc-options {
+  flex-wrap: wrap;
+}
+.doc-options [hidden] {
+  display: none;
+}
+.doc-mail {
+  margin-bottom: 12px;
+}
+.doc-mail .doc-field:first-child {
+  padding-top: 0;
+}
+.doc-mail .doc-value {
+  font-size: 1rem;
+}
+.doc-mail .doc-field:not(:last-child) {
+  min-height: 42px;
+}
+.doc-mail .doc-field:not(:last-child) .doc-data {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+.doc-mail .doc-field:not(:last-child) .doc-label {
+  min-width: 3.65rem;
+}
+.doc-mail .doc-field:not(:last-child) .doc-value {
+  min-width: 0;
+}
+.doc-mail .doc-field:last-child .doc-value {
+  font-weight: 480;
+  line-height: 1.45;
+}
+.doc-check .contents {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  padding-bottom: 2px;
+}
+.doc-check .doc-heading {
+  margin-bottom: 15px;
+}
+.doc-approve {
+  margin-top: auto;
+  text-align: center;
+}
+.doc-approve .link {
+  text-decoration: none;
+  width: 100%;
+  margin-top: 4px;
+}
+.attached .doc-field {
+  min-height: 0;
+  padding-block: 10px;
+}
+.attached .doc-field .doc-data {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 3px 14px;
+}
+.attached .doc-label {
+  margin: 0;
+  font-size: 0.95rem;
+}
+.attached .doc-value {
+  margin-left: auto;
+  font-size: 1rem;
+}
+.doc-flight {
+  position: relative;
+  width: 126px;
+  height: 60px;
+  color: var(--green);
+  margin: 2px 0 17px;
+}
+.doc-flight svg:last-child {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+.doc-flight svg:first-child {
+  opacity: 0.85;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .writable .doc-field:not(.blank) .doc-value {
+    animation: ink-in 0.35s ease-out both;
+  }
+  .writable .doc-field:nth-child(3) .doc-value {
+    animation-delay: 0.09s;
+  }
+  .writable .doc-field:nth-child(4) .doc-value {
+    animation-delay: 0.18s;
+  }
+  .writable .doc-field:nth-child(5) .doc-value {
+    animation-delay: 0.27s;
+  }
+  .steady .writable .doc-field .doc-value {
+    animation: none;
+  }
+  .replaced .outgoing {
+    animation: ink-out 0.27s ease-in both;
+  }
+  .replaced .doc-value > span:last-child {
+    animation: ink-in 0.39s 0.23s ease-out both;
+    display: block;
+  }
+  .doc-zoom {
+    animation: zoom-field 0.34s cubic-bezier(0.18, 0.7, 0.31, 1) both;
+    transform-origin: center 25%;
+  }
+  .example-filled {
+    animation: example-ink 0.55s ease-out;
+  }
+  .doc-flight svg:first-child {
+    animation: route-in 0.65s ease-out both;
+  }
+  .doc-flight svg:last-child {
+    animation: glide 0.68s cubic-bezier(0.2, 0.64, 0.22, 1) both;
+  }
+}
+@keyframes zoom-field {
+  from {
+    opacity: 0.55;
+    transform: scale(0.88);
+  }
+}
+@keyframes ink-in {
+  from {
+    transform: translateY(5px);
+    opacity: 0;
+  }
+  to {
+    transform: none;
+    opacity: 1;
+  }
+}
+@keyframes ink-out {
+  from {
+    opacity: 0.9;
+    transform: none;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+@keyframes example-ink {
+  from {
+    color: transparent;
+    background: var(--mint);
+  }
+}
+@keyframes route-in {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0);
+  }
+}
+@keyframes glide {
+  0% {
+    transform: translate(-88px, 32px) rotate(53deg);
+    opacity: 0;
+  }
+  44% {
+    transform: translate(-47px, 22px) rotate(21deg);
+    opacity: 1;
+  }
+  100% {
+    transform: none;
+  }
+}
+@media (max-width: 370px) {
+  .doc-sheet {
+    padding-inline: 13px;
+  }
+  .doc-actions .link {
+    padding-inline: 3px;
+  }
+  .doc-field {
+    padding-block: 10px;
+  }
+}
+@media (max-height: 520px) {
+  .doc-field {
+    scroll-margin-top: 78px;
+  }
+}

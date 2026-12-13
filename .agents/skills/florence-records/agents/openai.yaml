@@ -1,0 +1,4 @@
+interface:
+  display_name: "Florence Records"
+  short_description: "Plan and review private, durable care records"
+  default_prompt: "Use $florence-records to review access, corrections, and recall for a shared care record."

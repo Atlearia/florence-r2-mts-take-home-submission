@@ -1,0 +1,38 @@
+.fc {
+  background:var(--card);
+  color:var(--ink);
+  padding:6px 12px;
+  border-block:1px solid var(--line);
+  font: 550 14px/1.38 var(--sans);
+  flex:none;
+  overflow:auto;
+  max-height: min(325px,43dvh);
+  overscroll-behavior:contain;
+}
+.fc[hidden],.fc [hidden] {display:none!important}
+.fc-line,.fc-input {display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.fc button {color:var(--green);font:650 14px/1.2 var(--sans);min-height:38px;padding:0 9px;border-radius:11px}
+.fc .fc-start,.fc .fc-go {background:var(--green);color:white}
+.fc .fc-live {background:var(--red)}
+.fc button:hover {text-decoration:underline}
+.fc .fc-toggle {color:var(--red)}
+.fc-input {flex-wrap:nowrap;margin-block:5px}
+.fc-input input {padding:9px 10px;min-width:0;flex:1;width:100%;font:inherit;background:var(--paper);border:1px solid #8c877a;border-radius:10px;color:var(--ink)}
+.fc-options {display:flex;flex-wrap:wrap;gap:3px 14px}
+.fc small,.fc label {display:block;font:inherit;font-size:13px;overflow-wrap:anywhere}
+.fc label {padding:4px 0;cursor:pointer}
+.fc label input {width:17px;height:17px;margin:0 3px 0 0;vertical-align:middle;accent-color:var(--green)}
+.fc-status {color:var(--green);font-weight:700!important}
+.fc-caption {color:var(--dim);max-height:50px;overflow:auto}
+.fc .fc-hint {font-size:14px}
+.fc-mark {outline:3px solid var(--green)!important;outline-offset:2px;border-radius:8px}
+@media (prefers-reduced-motion:no-preference) {
+  html:not(.still) .fc-mark {animation:fc-arrive .52s ease-out}
+}
+@keyframes fc-arrive {from {background-color:var(--mint)}}
+.fc-contact {font-size:.86rem;color:var(--green);overflow-wrap:anywhere}
+.fc-contact label {display:flex;align-items:center;gap:6px;margin-block:8px}
+.fc-contact input {width:20px;height:20px;accent-color:var(--green)}
+.fc-contact button {max-width:100%;overflow-wrap:anywhere}
+.glass>.fc {padding-block:2px}
+@media(max-width:380px){.fc button{padding-inline:6px}.fc{padding-inline:6px}}

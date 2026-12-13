@@ -1,0 +1,11 @@
+# Keep pinned third-party bytes stable on Windows checkouts.
+resources/upstream/** -text
+.agents/skills/*livekit*/** -text
+.agents/skills/supabase-postgres-best-practices/** -text
+# Preserve reviewed assets and vendor code across Windows checkouts.
+*.pdf binary
+*.woff2 binary
+*.png binary
+florence/web/vendor/** -text whitespace=cr-at-eol
+# Keep the upstream Markdown line ending covered by the source manifest.
+.agents/skills/supabase-postgres-best-practices/references/_contributing.md whitespace=-blank-at-eol

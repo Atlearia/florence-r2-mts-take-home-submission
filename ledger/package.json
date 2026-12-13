@@ -1,0 +1,13 @@
+{
+  "name": "florence-ledger",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "test": "node tests/check.cjs && node tests/account.cjs && node tests/download.cjs && node tests/email-actions.cjs && node tests/mobile-assistant.cjs"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "playwright": "1.66.0",
+    "prettier": "3.10.2"
+  }
+}

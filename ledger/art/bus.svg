@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 184 136">
+<defs>
+ <linearGradient id="red" x1="0" y1=".3" x2=".4" y2="1"><stop stop-color="#cd5030"/><stop offset="1" stop-color="#992e1b"/></linearGradient>
+ <linearGradient id="glass" x2=".4" y2="1"><stop stop-color="#182f32"/><stop offset="1" stop-color="#4c7171"/></linearGradient>
+ <g id="tire"><circle r="14.5" fill="#263638"/><circle r="9" fill="#f0e3bd"/><circle r="5" fill="#989382"/><circle r="1.7" fill="#e6d6ae"/></g>
+</defs>
+<ellipse cx="94" cy="117" rx="82" ry="6" fill="#714521" opacity=".19"/>
+<g transform="rotate(-4 90 95)">
+<path fill="#ebe0c9" d="M18 42Q18 30 29 29H128Q151 29 162 73L169 92V108H12V49Z"/>
+<path fill="#fff9e9" d="M16 43Q15 30 31 30H129Q151 30 157 64L12 64V48Z"/>
+<path fill="#fdf8e7" d="M11 42Q14 27 28 27H129Q144 27 149 37L148 41H10Z"/>
+<path fill="#a43a21" d="M12 39H143L146 43H12Z"/>
+<path fill="#aa331e" d="M12 73H161Q171 74 172 82V107H11Z"/>
+<path fill="url(#red)" d="M11 80H172V103H11Z"/>
+<path fill="#fff6dc" d="M126 43H143Q149 45 158 70H126Z"/>
+<g fill="url(#glass)">
+ <rect x="20" y="47" width="26" height="22" rx="3"/>
+ <rect x="50" y="47" width="26" height="22" rx="3"/>
+ <rect x="80" y="47" width="26" height="22" rx="3"/>
+ <rect x="111" y="47" width="20" height="22" rx="3"/>
+ <path d="M135 46H144Q148 48 155 69H135Z"/>
+</g>
+<g fill="#b4e1d8" opacity=".32"><path d="M33 47h9L26 69h-6zm33 0h5L55 69h-5zm27 0h9L86 69h-6zm30 0h7l-15 22h-4z"/></g>
+<path d="M10 78H169M11 95h129" fill="none" stroke="#ff9161" stroke-width="1.2"/>
+<path d="M110 73v28h24V73" fill="none" stroke="#91351e" stroke-width="1.3"/>
+<path d="M17 106q0-19 19-19t18 19M123 106q0-19 19-19t18 19" fill="#722c20"/>
+<path d="M8 101h11v7H8zm151 0h16v7h-16z" fill="#dcd4bb" stroke="#5b594b" stroke-width="1.5"/>
+<path d="M169 80h-5v10h7" fill="#fad673"/>
+<path d="M14 77h-4v9h4" fill="#fbc279"/>
+<path d="M156 65h9V55" stroke="#413d34" stroke-width="2" fill="none"/>
+<rect x="162" y="51" width="6" height="11" rx="2.5" fill="#324144"/>
+<path d="M55 27v-9h51v9" fill="none" stroke="#413d34" stroke-width="2"/>
+<rect x="61" y="13" width="29" height="13" rx="3" fill="#3a655c"/>
+<path d="M67 13v13m15-13v13" stroke="#e5b86e" stroke-width="2.5"/>
+<use href="#tire" x="36" y="106"/><use href="#tire" x="142" y="106"/>
+<g fill="#fff3cf" transform="translate(81 86)"><circle r="3"/><ellipse rx="2.4" ry="7.5"/><ellipse rx="2.4" ry="7.5" transform="rotate(45)"/><ellipse rx="2.4" ry="7.5" transform="rotate(90)"/><ellipse rx="2.4" ry="7.5" transform="rotate(135)"/><circle r="2" fill="#b6371f"/></g>
+</g>
+</svg>

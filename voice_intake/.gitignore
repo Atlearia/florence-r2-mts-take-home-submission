@@ -1,0 +1,11 @@
+*.onnx
+*.bin
+*.pcm
+*.wav
+*.part
+*.m4a
+*.mp3
+*.webm
+*.jsonl
+*.log
+.env*

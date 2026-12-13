@@ -1,0 +1,4 @@
+interface:
+  display_name: "Florence Interface"
+  short_description: "Review caregiver screens, access and error recovery"
+  default_prompt: "Use $florence-interface to review a caregiver workflow with the synthetic screen checks."

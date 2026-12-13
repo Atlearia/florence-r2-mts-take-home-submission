@@ -1,0 +1,335 @@
+/* Additional fields use the phone's typography, spacing and controls. */
+.voice-background .v-controls,
+#connection-message:empty {
+  display: none;
+}
+.connection-choice {
+  display: flex;
+  gap: 12px;
+  align-items: start;
+  padding-block: 10px;
+  cursor: pointer;
+}
+.connection-choice input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  accent-color: var(--green);
+}
+#connection-message {
+  color: var(--green);
+  font-size: 0.91rem;
+  padding-block: 8px;
+}
+#login,
+details .fields {
+  margin-top: 18px;
+}
+/* Let the artwork give way to the form inside the phone frame or a short viewport. */
+.scroll:has(#login) {
+  container: login / size;
+  overflow-y: auto;
+}
+.contents:has(#login) {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  animation: none;
+}
+.contents:has(#login) > * {
+  flex: none;
+}
+.contents:has(#login) h1 {
+  margin-bottom: 0;
+}
+.contents:has(#login [name=username])::before {
+  content: '';
+  flex: 0 1 160px;
+  background: url('../art/orchard.svg') center / cover;
+  border-radius: 24px;
+  margin-bottom: 24px;
+}
+@container login (height < 560px) {
+  .contents:has(#login [name=username])::before {
+    display: none;
+  }
+  .contents:has(#login) {
+    padding-block: 14px 4px;
+  }
+  #login {
+    gap: 12px;
+    margin-block: 12px 4px;
+  }
+}
+@container login (height < 410px) {
+  .contents:has(#login) {
+    padding-block: 6px 0;
+  }
+  .contents:has(#login) h1 {
+    font-size: 1.85rem;
+  }
+  #login {
+    gap: 7px;
+    margin-block: 6px 0;
+  }
+  #login label {
+    gap: 2px;
+  }
+  #login :is(input, button) {
+    min-height: 44px;
+    padding-block: 6px;
+  }
+}
+@container login (height < 320px) {
+  /* Keep the submit action in reach when the keyboard leaves little vertical space. */
+  .contents:has([autocomplete=current-password]) h1 {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  #login:has([autocomplete=current-password]) label {
+    grid-template-columns: 5.5em minmax(0, 1fr);
+    align-items: center;
+  }
+}
+@media (max-height: 520px) {
+  .glass:has(#login) #app {
+    flex: 1;
+    min-height: 0;
+  }
+  #app:has(#login) header {
+    padding-block: 2px;
+  }
+}
+#login ~ [data-do=create-account] {
+  width: 100%;
+  margin-top: 0;
+}
+#dictation {
+  margin-block: 8px;
+}
+#app blockquote,
+#app .line b {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+#app mark {
+  color: inherit;
+  background: var(--mint);
+}
+dialog.v-panel {
+  width: min(366px, calc(100vw - 24px));
+  max-height: min(780px, calc(100dvh - 32px));
+}
+@media (min-width: 375px) and (pointer: fine), (min-width: 760px) {
+  dialog.v-panel {
+    width: min(366px, calc(100vw - 72px));
+    max-height: min(780px, calc(100dvh - 88px));
+  }
+}
+dialog.v-panel .v-selectors {
+  grid-template-columns: 1fr 1fr;
+}
+dialog.v-panel .v-selectors label:first-child {
+  grid-column: 1/-1;
+}
+.v-panel header {
+  min-height: auto;
+  border: 0;
+}
+.v-panel header h2 {
+  font-family: var(--serif);
+}
+.simple-home .greeting {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+.simple-home .greeting h1 {
+  width: 100%;
+}
+.heading h1 {
+  flex: 1;
+}
+.note-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-block: 0 16px;
+}
+.note-tools .link {
+  flex: 1 0 auto;
+  border-radius: 30px;
+  background: var(--sand);
+  color: var(--ink);
+  font-size: .9rem;
+  padding-inline: 12px;
+  text-decoration: none;
+}
+.empty-list {
+  color: var(--dim);
+  text-align: center;
+  margin: 0;
+  padding: clamp(32px, 9dvh, 80px) 0;
+}
+#ask-response:empty {
+  display: none;
+}
+#ask-response {
+  margin: 14px 0;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: var(--mint);
+  color: var(--ink);
+  line-height: 1.45;
+}
+.ask-tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 18px;
+}
+.ask-tools:empty {
+  display: none;
+}
+.ask-tools .link {
+  font-size: .9rem;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  padding-inline: 13px;
+  color: var(--green);
+  text-decoration: none;
+}
+.ask-people {
+  margin: 0 0 18px;
+  padding: 0 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+}
+.ask-people .row:last-child {
+  border: 0;
+}
+#ask-options .link, .ask-people strong {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+nav.destinations {
+  display: block;
+  padding: 0;
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  box-shadow: 0 3px 9px #65432008, 0 1px 2px #65432008;
+}
+.destinations .row {
+  min-height: clamp(52px, 8.5dvh, 74px);
+  padding: 6px 16px;
+  gap: 14px;
+}
+.destinations .row:first-child {
+  border-radius: 23px 23px 0 0;
+}
+.destinations .row:last-child {
+  border-radius: 0 0 23px 23px;
+}
+.destinations .round {
+  width: clamp(35px, 5dvh, 42px);
+  height: clamp(35px, 5dvh, 42px);
+  border-radius: 14px;
+  background: var(--tint);
+  color: var(--accent);
+}
+.destinations .row:is(:hover, :focus-visible, :active) {
+  background: var(--paper);
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not(.still) .destinations .row > svg {
+    transition: transform 160ms ease-out;
+  }
+  html:not(.still) .destinations .row:is(:hover, :focus-visible) > svg {
+    transform: translateX(3px);
+  }
+}
+
+.workspace-tabs .navitem[aria-current] {
+  opacity: 1;
+  background: var(--mint);
+  color: var(--green);
+  border-radius: 18px;
+}
+.recipient {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  margin-block: 12px;
+}
+.recipient .care-person {
+  padding: 14px;
+  border-radius: 21px;
+}
+.care-person .round,
+.care-person[aria-expanded=true] {
+  color: var(--green);
+  background: var(--mint);
+}
+.care-person[aria-expanded=true] .round {
+  background: var(--card);
+}
+.care-person[aria-expanded=true] > svg {
+  transform: rotate(180deg);
+}
+.care-person small {
+  display: block;
+  margin-top: 2px;
+  font: 500 .8rem/1.4 var(--sans);
+  letter-spacing: .015em;
+  color: var(--dim);
+}
+.recipient nav.destinations {
+  box-shadow: none;
+  border: 0;
+}
+.recipient .pdf-talk {
+  margin: 0 12px 8px;
+}
+.care-person:is(:hover, :focus-visible) {
+  box-shadow: inset 0 0 0 2px var(--green);
+}
+@media (max-height: 860px) {
+  .glass:has(.workspace-tabs) .talk .bloom {
+    width: clamp(108px, 20dvh, 170px);
+  }
+  .glass:has(.workspace-tabs) .destinations .row {
+    min-height: clamp(50px, 7.4dvh, 64px);
+  }
+}
+.card.brief-passage {
+  padding: 14px;
+  margin-block: 10px;
+}
+.card.brief-passage blockquote {
+  margin: 6px 0;
+  font: 400 1.05rem/1.4 var(--sans);
+  letter-spacing: normal;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.brief-passage > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.brief-passage small {
+  color: var(--dim);
+  overflow-wrap: anywhere;
+}
+.brief-passage .link {
+  margin: 0;
+}

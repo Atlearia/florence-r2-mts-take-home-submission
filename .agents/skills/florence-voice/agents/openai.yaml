@@ -1,0 +1,4 @@
+interface:
+  display_name: "Florence Voice"
+  short_description: "Design and test evidence-backed voice interactions"
+  default_prompt: "Use $florence-voice to review a caregiver voice workflow and its spoken answers against the synthetic cases."

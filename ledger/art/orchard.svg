@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 164" fill="none">
+  <defs>
+    <filter id="paper" x="0%" y="0%" width="100%" height="100%">
+      <feTurbulence type="fractalNoise" baseFrequency=".66" numOctaves="3" stitchTiles="stitch"/>
+      <feColorMatrix type="saturate" values="0"/>
+    </filter>
+    <g id="tree">
+      <path d="M-6-10C-29-12-35-32-27-51S-33-91-15-101C9-116 19-87 16-69C14-56 32-44 24-24C19-12 10-8-6-10Z" fill="currentColor"/>
+      <path d="M-3 2L-4-66M-4-27L12-49M-3-40L-15-58" stroke="#333f32" stroke-width="2.1" stroke-linecap="round"/>
+    </g>
+    <g id="apple">
+      <path d="M-7-12C-33-14-40-25-33-41C-46-62-24-79-12-79C0-94 26-82 30-67C48-63 47-40 38-36C42-17 20-10-7-12Z" fill="currentColor"/>
+      <path d="M-3 2L-1-49M-3-18L14-33M-2-23L-19-45" stroke="#333f32" stroke-width="3" stroke-linecap="round"/>
+      <path d="M-24-53l2 4m24-20-3 4m20 14 1 4m-4 21-5 2" stroke="#e66943" stroke-width="8" stroke-linecap="round"/>
+      <path d="M-20-62l3-3m5 23-4-2m24-8 2-3m15 16 4 2m-4-27-4-2" stroke="#c4cf9a" stroke-width="3" stroke-linecap="round"/>
+    </g>
+    <g id="sway">
+      <path d="M0 0Q5-30-3-45M0 0Q7-16 24-27M1 0Q-4-13-15-17" stroke="#365d48" stroke-width="1.8"/>
+      <path d="M-3-41Q-17-46-7-64Q3-54-3-41M2-20Q-13-21-18-36Q-6-36 2-20M6-8Q5-22 19-38Q23-23 6-8M0-31Q12-39 12-55Q-3-45 0-31" fill="#315a43"/>
+    </g>
+  </defs>
+  <path fill="#efebd9" d="M0 0h480v164H0z"/>
+  <circle cx="291" cy="66" r="36" fill="#e28850"/>
+  <path d="M0 85Q47 30 97 60T199 76T299 75Q347 30 416 67L480 63V164H0Z" fill="#b5c6a3"/>
+  <path d="M130 105Q202 60 255 81T420 108V164H124Z" fill="#8dae91"/>
+  <path d="M284 106Q424 29 501 79V168H281Z" fill="#749475"/>
+  <g stroke="#333f32" stroke-width="1.8" stroke-linecap="round">
+    <path d="M176 33Q184 30 188 39Q190 31 202 29M218 48Q223 47 226 53Q228 46 235 45M233 22q6 0 9 5 2-6 8-7"/>
+  </g>
+  <use href="#tree" transform="translate(109 108) scale(.48 .74)" color="#41694f"/>
+  <use href="#tree" transform="translate(141 114) scale(.37 .56)" color="#5a8056"/>
+  <use href="#apple" transform="translate(366 98) scale(.5)" color="#375f45"/>
+  <path d="M0 77Q167 106 223 110Q407 82 480 72V164H0Z" fill="#c5cd87"/>
+  <path d="M0 96Q136 91 226 117Q373 126 480 116V164H0Z" fill="#8baa6a"/>
+  <path d="M421 94Q280 132 95 103Q266 144 439 114M0 110Q103 116 183 142Q112 111 0 107" fill="#627f4f"/>
+  <path d="M314 164C270 123 225 131 250 112C274 94 330 101 300 91C347 97 297 105 283 110C234 131 317 116 408 164" fill="#f8dfae"/>
+  <use href="#tree" transform="translate(441 105) scale(.65 .86)" color="#365e48"/>
+  <use href="#tree" transform="translate(411 104) scale(.45 .6)" color="#4d7a57"/>
+  <path d="M0 136Q158 105 303 164H0Z" fill="#557c58"/>
+  <path d="M480 95Q405 106 360 164H480Z" fill="#53754a"/>
+  <use href="#apple" transform="translate(29 139) scale(1.64 1.45)" color="#315942"/>
+  <use href="#apple" transform="translate(99 150) scale(.83)" color="#476d43"/>
+  <use href="#sway" transform="translate(23 170) rotate(-11)"/>
+  <use href="#sway" transform="translate(72 192) rotate(15)"/>
+  <use href="#sway" transform="translate(149 179) rotate(-5) scale(.8)"/>
+  <use href="#sway" transform="translate(452 168) rotate(-22) scale(1.2)"/>
+  <use href="#sway" transform="translate(468 168) rotate(24) scale(1.7)"/>
+  <use href="#sway" transform="translate(409 175) rotate(-23) scale(.8)"/>
+  <path d="M57 165L44 143m70 22 5-14m45 14-4-20m275 22 9-22" stroke="#24462f" stroke-width="2"/>
+  <path d="M40 142l6 1m69 7 6-1m34-6 6 2m-90-5 4-1m353-20 4 3m-24 16 5 3m30 2 7-5" stroke="#eb8152" stroke-width="9" stroke-linecap="round"/>
+  <path d="M181 141l3-2m17 2 4-2m-12 15 3-2m-24-32 2-2m46 9 3-1m-84 29 2-3M335 115l2-1m8 6 3-2m23-4 2-2m-234 28 5-2m95 16 2-1" stroke="#f6e9bc" stroke-linecap="round" stroke-width="3"/>
+  <path d="M0 0h480v164H0z" filter="url(#paper)" opacity=".19" style="mix-blend-mode:multiply"/>
+</svg>

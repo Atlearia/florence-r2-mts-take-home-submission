@@ -1,0 +1,4 @@
+interface:
+  display_name: "Florence Evidence"
+  short_description: "Check child-specific recall, citations and abstention"
+  default_prompt: "Use $florence-evidence to test whether Florence can answer a caregiver from authorized notes alone."

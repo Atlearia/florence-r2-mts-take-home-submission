@@ -1,0 +1,76 @@
+.v-controls, .v-panel .v-actions, .v-panel header {
+  display:flex; align-items:center; gap:6px;
+}
+.v-controls button, .v-panel button {
+  box-sizing:border-box; display:inline-flex; align-items:center; justify-content:center;
+  border-radius:30px; border:0; background:transparent; color:var(--ink,#292a22); min-height:38px;
+  min-width:38px; padding:0 7px; font:600 14px/1.15 var(--sans,sans-serif); gap:6px; cursor:pointer;
+}
+.v-controls [hidden] { display:none; }
+.v-controls svg, .v-panel svg {
+  width:19px; height:19px; fill:none; stroke:currentColor;
+  stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round;
+}
+.v-controls .v-record { padding:0 12px; background:#ebece2; color:#214f40; }
+.v-controls .v-record.v-on { background:#f7ddcf; color:#912b18; }
+.v-controls .v-settings { color:var(--dim,#625f53); }
+.v-controls button:hover, .v-panel button:hover:not(:disabled) { background:#e7e4d9; }
+.v-controls button:focus-visible, .v-panel :is(button,input,select):focus-visible {
+  outline:3px solid var(--green,#25634c); outline-offset:2px;
+}
+dialog.v-panel {
+  position:fixed; inset:0; margin:auto; padding:22px; box-sizing:border-box;
+  width:min(438px,calc(100vw - 24px)); height:max-content; max-width:100%;
+  max-height:calc(100dvh - 40px); overflow:auto; overscroll-behavior:contain;
+  border-radius:20px; border:1px solid var(--line,#d9d5c7); background:var(--card,#fffdf7);
+  box-shadow:0 16px 55px #28271933; color:var(--ink,#292a22); text-align:left;
+  font:400 15px/1.42 var(--sans,sans-serif);
+}
+.v-panel:not([open]) { display:none; }
+.v-panel::backdrop { background:#1f241f70; }
+.v-panel header { justify-content:space-between; padding:0 0 10px; margin:0; position:static; }
+.v-panel header h2 { margin:0; font-size:26px; }
+.v-panel .v-message { margin:8px 0; color:var(--dim,#625f53); font-size:14px; }
+.v-panel .v-message:empty { display:none; }
+.v-panel .v-selectors {
+  display:grid; grid-template-columns:1fr 1.3fr .9fr; align-items:end;
+  gap:9px; margin:6px 0; padding:14px 0; border-block:1px solid var(--line,#d9d5c7);
+}
+.v-panel label { font-size:14px; font-weight:600; color:var(--ink,#292a22); min-width:0; }
+.v-panel .v-selectors label { display:grid; gap:5px; margin:0; }
+.v-panel select {
+  font:400 14px/1.3 var(--sans,sans-serif); padding:8px 4px; width:100%; min-width:0; height:40px;
+  border:1px solid #9f9d8d; border-radius:9px; color:inherit; background:var(--card,#fffdf7);
+}
+.v-panel label.v-consent {
+  display:flex; flex-direction:row-reverse; justify-content:space-between; gap:10px; align-items:center; min-height:46px; margin:0; cursor:pointer;
+}
+.v-panel .v-consent input {
+  appearance:none; box-sizing:border-box; flex:none; margin:0; cursor:pointer;
+  width:40px; height:24px; padding:3px; border:1px solid #807d71; border-radius:20px;
+  background:#ebe8df;
+}
+.v-panel .v-consent input::before {
+  content:""; display:block; width:16px; height:16px; border-radius:50%; background:#625f53;
+}
+.v-panel .v-consent input:checked { background:var(--green,#25634c); border-color:transparent; }
+.v-panel .v-consent input:checked::before { background:white; transform:translateX(16px); }
+.v-panel .v-consent input:disabled { opacity:.45; cursor:default; }
+@media (forced-colors:active) {
+  .v-panel .v-consent input { appearance:auto; }
+  .v-panel .v-consent input::before { display:none; }
+}
+.v-panel .v-consent input:disabled + span { color:var(--dim,#625f53); }
+.v-panel .v-actions { margin-top:14px; justify-content:end; flex-wrap:wrap; }
+.v-panel .v-actions button:not(.v-reset) { padding:0 12px; min-height:44px; border:1px solid #9f9d8d; }
+.v-panel .v-actions .v-reset { margin-right:auto; }
+.v-panel .v-sample:disabled { opacity:.6; cursor:default; }
+.v-panel .v-actions button.v-done { color:#fff; background:var(--green,#25634c); border-color:transparent; }
+.v-panel .v-actions button.v-done:hover { background:#1c4c38; }
+@media (max-width:420px) {
+  dialog.v-panel { padding:17px; }
+  .v-panel .v-selectors { grid-template-columns:1fr 1fr; }
+  .v-panel .v-selectors label:first-child { grid-column:1/-1; }
+  .v-controls { gap:0; }
+  .v-controls .v-record { padding:0 8px; }
+}
